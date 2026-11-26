@@ -30,6 +30,8 @@ DYNAMIC_IDS = {
     'npReuseSrt',     # v1.4.37：_renderLastMedia 动态生成的「上次字幕」复用按钮
     'npReuseMusic',   # v1.4.51：_renderLastMedia 动态生成的「上次配乐」复用按钮
     'npReuseAll',     # v1.4.51：_renderLastMedia 动态生成的「一键复用上次全部」按钮
+    'alToggle',       # v1.4.100：renderAlign 模板串里生成的「逐句 ▾」按钮（$ 取值后判空）
+    'alList',         # v1.4.100：同上，逐句明细列表（$ 取值后判空）
 }
 
 
