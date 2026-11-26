@@ -162,12 +162,28 @@ def narr_tier(params=None):
 
 # 每档让模型写哪些字段。**event 任何档位都不能省**：它是唯一能匹配
 # 「他们深情地吻在了一起」这类解说词的动作信号（location 只是地点，characters 只是人名）。
+#
+# 【v1.4.100 索引可判别性】实测 run-1-20261122：239 个镜头里 107 个（45%）描述
+# 完全重复（「两人站在屋顶」×13、「两人面对面站立，似乎在进行对话」×7），
+# 31 句里有 15 句（48%）最高分被 ≥3 个镜头并列，最高相似度只有 0.24——
+# 索引自己分不出镜头，后面打分再准也等于抽签（模型幻觉只是雪上加霜）。
+# 因此把 event 从「正在发生什么事」这种可以糊弄的说法，改成强制三要素：
+#   【谁 + 具体动作 + 涉及的物件/方向/结果】，并明确禁用泛化与猜测句式。
+# 注意：改了这段必须同时改 cache_key 的版本后缀（_p2），否则旧缓存会把改动短路。
 _TIER_FIELD_SPEC = {
-    1: 'event（人物在做什么动作、什么情绪；不要写景别，不要复述台词）',
-    3: 'location（地点）、characters（画面里的人物）、'
-       'event（人物在做什么动作、什么情绪；不要复述台词）',
-    5: 'location（地点）、characters（主要人物）、event（正在发生什么事）、'
-       'dialogue（这段台词的核心内容，没有则留空）、summary（画面整体概括，不超过30字）',
+    1: 'event（谁在做什么：必须含【动作+物件+方向或结果】；'
+       '禁止“站立/对话/气氛紧张/似乎/仿佛”这类泛化或猜测，看不出动作就写“静止”或“看不清”）',
+    3: 'location（地点，具体到空间：客厅/酒吧/车后座）、'
+       'characters（画面里的人物，写可区分的特征：穿紫衣的男人/短发女人，不要只写“男子”）、'
+       'event（谁在做什么：必须含【动作+物件+方向或结果】；'
+       '禁止“两人面对面站立/似乎在进行对话/气氛紧张”这类泛化或猜测）',
+    5: 'location（地点，具体到空间：客厅/酒吧/车后座）、'
+       'characters（画面里的人物，写可区分的特征：穿紫衣的男人/短发女人，不要只写“男子”）、'
+       'event（谁在做什么：必须含【动作+物件+方向或结果】，如“男人右手把酒瓶举到嘴边仰头灌”；'
+       '禁止“两人面对面站立/似乎在进行对话/气氛紧张/仿佛”这类泛化或猜测，'
+       '看不出动作就写“静止”或“看不清”）、'
+       'dialogue（画面里能看到的字幕/台词，没有则留空）、'
+       'summary（不超过20字的画面概括，不要复述 event）',
 }
 
 
@@ -308,8 +324,10 @@ def _vlm_sample_timeline(video_path, vdur, asr, run_dir, progress=None, interval
     _plan_tag = 'sub' if _anchor_mode else 'grid'
     # 缓存键必须带档位：不同档位的复用阈值/字段集不同，
     # 只按「模型+间隔+抽样方式」会互相串用（极速与平衡间隔接近时尤其危险）。
+    # _p2：v1.4.100 改了字段口径（强制动作+物件、禁用泛化），旧索引没有区分度，
+    # 不换键会让改动被旧缓存整个短路——等于没改。
     cache_key = _MN._video_cache_key(
-        video_path, f'vlm_sample_{vlm_model}_{int(interval)}_{_plan_tag}_{_tier}')
+        video_path, f'vlm_sample_{vlm_model}_{int(interval)}_{_plan_tag}_{_tier}_p2')
     cached = _MN._cache_load(cache_key)
     if cached:
         _log.info(f'[DIAG] VLM抽样命中缓存: {len(cached)}个时间点')
@@ -624,7 +642,9 @@ def _vlm_sample_timeline(video_path, vdur, asr, run_dir, progress=None, interval
                 _analyzed[_key_of_idx[idx]] = {
                     'location': str(obj.get('location', '')).strip()[:50],
                     'characters': str(obj.get('characters', '')).strip()[:80],
-                    'event': str(obj.get('event', '')).strip()[:100],
+                    # 100→140：新口径要求 event 写到「动作+物件+方向」，100 字容易把
+                    # 决定区分度的尾巴（朝谁/结果如何）截掉。
+                    'event': str(obj.get('event', '')).strip()[:140],
                     'dialogue': str(obj.get('dialogue', '')).strip()[:100],
                     'summary': str(obj.get('summary', '')).strip()[:60],
                 }
