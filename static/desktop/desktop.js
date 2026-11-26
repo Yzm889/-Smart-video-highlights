@@ -1346,38 +1346,89 @@ $('tbReScript').addEventListener('click', async () => {
   }
 });
 
-/* ── 【三步工作流】② 批量配音：按调整页当前文本逐句生成（每句可试听/重配） ── */
+/* ── 【三步工作流】② 批量配音：按调整页当前文本逐句生成（每句可试听/重配） ──
+   v1.4.100：以前这里只有一句「② 配音 3/27…」且**没有取消入口**，27 句约 4~5 分钟
+   只能干等；结束时还无条件解锁③，全部失败也能点，最后合出条没声音的片子。
+   现在：遮罩上给 n/N + 已用 + 预计剩余 + 取消；解锁条件回归「真有音频」。 */
+let _dubRunning = false, _dubCancel = false;
 async function dubAll(){
   if(!_runDir || !_items.length){ toast('请先①出稿', 'bad'); return; }
-  const btn = $('tbDub');
-  btn.disabled = true;
+  const btn = $('tbDub'); btn.disabled = true;
   const segs = _items.filter(it => !it._skip && !it.quote && (it.text || '').trim());
-  let fail = 0;
+  if(!segs.length){ toast('没有可配音的句子（都被跳过或为空）', 'warn'); btn.disabled = false; return; }
+  _dubRunning = true; _dubCancel = false;
+  const t0 = Date.now();
+  let fail = 0, lastErr = '';
+  const meta = (done, total, cur) => {
+    const el = Math.round((Date.now() - t0) / 1000);
+    const per = done ? el / done : 0;
+    const left = per ? Math.max(0, Math.round(per * (total - done))) : 0;
+    $('gmMeta').textContent = '第 ' + Math.min(cur, total) + '/' + total + ' 句 · 已用 ' + _fmtDur(el)
+      + (left ? ' · 预计剩余 ' + _fmtDur(left) : ' · 正在估算…');
+    $('gmFill').style.width = Math.round(100 * done / total) + '%';
+  };
+  $('genMask').style.display = 'flex';
+  $('gmTitle').textContent = '② 配音中（可随时取消，已生成的句子会保留）…';
+  meta(0, segs.length, 0);
   for(let i = 0; i < segs.length; i++){
+    if(_dubCancel) break;
     const it = segs[i];
-    setStatus('② 配音 ' + (i + 1) + '/' + segs.length + '…');
+    meta(i, segs.length, i + 1);
     try{
       const r = await fetch('/api/tts_single', {method:'POST',
         headers:{'Content-Type':'application/json'},
         body: JSON.stringify({text: it.text, run_dir: _runDir, index: it.index})}).then(x => x.json());
+      if(!r.ok) throw new Error(r.error || '提交失败');
+      _pollRunId = r.runid;
       const res = await pollTask(r.runid);
       if(res.error) throw new Error(res.error);
       it.audio = res.audio;
       it.audio_text = it.text;
+      if(res.duration) it.duration = res.duration;
     }catch(e){
-      fail++;
-      toast('第 ' + (it.index + 1) + ' 段配音失败：' + e.message, 'bad');
+      fail++; lastErr = e.message || '未知错误';
+      if(_dubCancel) break;              // 取消导致的失败不计代价，直接收尾
     }
+    meta(i + 1, segs.length, i + 1);
   }
+  _pollRunId = null; _dubRunning = false;
+  $('genMask').style.display = 'none';
   btn.disabled = false;
-  const cmp = $('tbCompose'); if(cmp) cmp.disabled = false;
-  setStatus(fail ? '⚠ 配音完成（' + fail + ' 段失败，可重试）' : '✅ 配音完成——逐句试听，满意后点「③ 合成视频」',
+  renderCaps(); renderTimeline();
+  // 【审计修复 b 回归】③ 只在真有音频时解锁——不能用「跑完循环」当成功
+  const hasAudio = _items.some(x => (x.audio || '').trim());
+  $('tbCompose').disabled = !hasAudio;
+  if(_dubCancel){
+    setStatus('已取消配音（已生成的句子保留）', 'warn');
+    toast('已取消配音，已生成的句子保留，可再次点「② 配音」续配');
+    return;
+  }
+  if(!hasAudio){
+    setStatus('⚠ 配音全部失败', 'bad');
+    toast('配音全部失败：' + lastErr, 'bad');
+    return;
+  }
+  setStatus(fail ? '⚠ 配音完成（' + fail + ' 段失败，可再点② 重试）'
+                 : '✅ 配音完成——逐句试听，满意后点「③ 合成视频」',
             fail ? 'warn' : 'ok');
-  if(!fail) toast('✅ 配音完成——逐句试听/单句重配，满意后点「③ 合成视频」', 'ok');
+  toast(fail ? ('⚠ 配音完成，' + fail + ' 段失败（最后一条：' + lastErr + '）')
+             : '✅ 配音完成——逐句试听/单句重配，满意后点「③ 合成视频」',
+        fail ? 'warn' : 'ok');
 }
 $('tbDub').addEventListener('click', () => dubAll());
 
 $('gmCancel').addEventListener('click', async () => {
+  // v1.4.100：② 配音是「逐句循环」，取消要置标志让循环自己退出，
+  // 不能只关遮罩——否则后台还在继续一句句烧 GPU。
+  if(_dubRunning){
+    _dubCancel = true;
+    if(_pollRunId){
+      try { await fetch('/api/cancel', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({runid: _pollRunId})}); } catch(e){ /* 尽力取消 */ }
+    }
+    $('gmMeta').textContent = '正在取消（当前这句说完就停）…';
+    return;
+  }
   if(_pollRunId){
     try { await fetch('/api/cancel', {method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({runid: _pollRunId})}); } catch(e){ /* 尽力取消 */ }

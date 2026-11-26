@@ -117,3 +117,23 @@ def test_desktop_shows_align_rate_and_reason():
     assert 'd.reason' in seg, '未校验时必须显示后端给的原因'
     assert '对齐校验：' in seg, '空状态要有明确文案'
     assert "st === 'error'" in seg, '出错与跳过要有不同口气'
+
+
+def test_dub_stage_is_cancellable_and_has_eta():
+    """v1.4.100 ② 配音：必须能取消、必须给已用/预计剩余，且不许无条件解锁③。
+
+    主人原话：「等了好久，进度也不知道，速度也不知道，就干等」。
+    ② 是新链路，若不接统一进度框架，就等于把同一个坑又挖一遍。
+    """
+    s = _text(JS)
+    i = s.index('async function dubAll(')
+    seg = s[i:i + 4200]
+    assert '预计剩余' in seg, '必须给剩余时间，不能只给 n/N'
+    assert '_dubCancel' in seg, '循环必须能被取消标志打断'
+    assert 'genMask' in seg and 'gmCancel' in s, '要复用带取消按钮的遮罩'
+    # 解锁条件必须是「真有音频」，不能是「跑完循环」
+    assert 'hasAudio' in seg and "tbCompose').disabled = !hasAudio" in seg
+    assert "tbCompose').disabled = false" not in seg, '无条件解锁会合出没声音的片子'
+    # 取消入口要认得出「正在配音」
+    j = s.index("$('gmCancel').addEventListener")
+    assert '_dubRunning' in s[j:j + 900], '取消按钮必须能中断配音循环'
