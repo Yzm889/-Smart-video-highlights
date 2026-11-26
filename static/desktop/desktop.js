@@ -510,6 +510,14 @@ $('migSkip').addEventListener('click', () => {
 const _envData = {local: null, wsp: null, vlm: null, ai: null};
 let _envActive = false;   // 有拉取/下载/安装任务时 2.5s 加密轮询
 let _envAutoEnabled = false;   // 已自动打开「启用本地模型」开关（一次）
+/* v1.4.100：Whisper 各档体积（约数，供环境检查文案用）。
+   定义位置必须在 renderEnv 之前——曾因 const 声明晚于调用点踩过 TDZ。 */
+const _WSP_SIZE = {
+  'tiny': '约75MB', 'base': '约150MB', 'small': '约500MB', 'medium': '约1.5GB',
+  'large-v3': '约3GB', 'large-v2': '约3GB', 'large': '约3GB',
+  'distil-large-v3': '约1.5GB', 'distil-medium': '约800MB', 'distil-small': '约500MB'
+};
+function _wspSize(k){ return _WSP_SIZE[k] || '体积未知'; }
 
 function _envGet(u){
   const c = new AbortController();
@@ -591,12 +599,17 @@ function renderEnv(){
   }
 
   // ④ Whisper 台词识别
+  // v1.4.100：模型名与体积必须跟着「当前生效/正在下载」的模型走。
+  // 以前兜底写死 large-v3 + 固定体积文案，而下拉里推荐的是 small（约500MB），
+  // 两处打架，主人自然会问「到底哪个是真的」。
+  const wCur = (W && (W.download_model || W.selected || W.suggest_multilingual)) || 'small';
   if(W && W.downloading){
-    rows.push('<div class="env-row"><div class="en-name">台词识别 ' + (W.download_model || 'large-v3') + '<small>听懂台词，时间轴零偏差</small></div>'
+    rows.push('<div class="env-row"><div class="en-name">台词识别 ' + wCur + '<small>听懂台词 · ' + _wspSize(wCur) + '</small></div>'
       + bar(W.download_pct || 0, W.dl_mb_done, W.dl_mb_total, W.dl_speed) + '</div>');
   } else {
     const wOk = !!(W && W.ready);
-    rows.push('<div class="env-row"><div class="en-name">台词识别 ' + ((W && W.selected) || 'large-v3') + '<small>听懂台词（2.9GB，一次下载）</small></div>'
+    rows.push('<div class="env-row"><div class="en-name">台词识别 ' + wCur + '<small>听懂台词 · '
+      + (wOk ? '已就绪' : _wspSize(wCur) + '，一次下载') + '</small></div>'
       + (!W ? chk() : (wOk ? okB('就绪') : noB('未下载') + gotoBtn('secWhisper'))) + '</div>');
   }
 

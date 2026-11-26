@@ -137,3 +137,21 @@ def test_dub_stage_is_cancellable_and_has_eta():
     # 取消入口要认得出「正在配音」
     j = s.index("$('gmCancel').addEventListener")
     assert '_dubRunning' in s[j:j + 900], '取消按钮必须能中断配音循环'
+
+
+def test_env_whisper_row_follows_selected_model():
+    """v1.4.100 环境检查不许再写死 large-v3 / 2.9GB。
+
+    下拉推荐 small（约500MB），环境检查却写 large-v3 与 2.9GB —— 同一屏两套说法，
+    主人没法判断哪个可信。模型名与体积都必须跟着当前生效/下载中的模型走。
+    """
+    s = _text(JS)
+    i = s.index('// ④ Whisper 台词识别')
+    seg = s[i:i + 1400]
+    assert '_wspSize(' in seg, '体积要按模型给'
+    assert "|| 'large-v3'" not in seg, '兜底不许再写死 large-v3'
+    assert '2.9GB' not in seg, '固定体积文案会与下拉推荐打架'
+    assert '已就绪' in seg, '已下载不应该还写「一次下载」'
+    # 体积表必须在 renderEnv 之前定义，避免 TDZ
+    assert "'small': '约500MB'" in s
+    assert s.index("'small': '约500MB'") < s.index('function renderEnv(')
