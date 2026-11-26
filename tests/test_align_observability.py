@@ -123,3 +123,21 @@ def test_align_detail_normalizes_legacy_list():
     assert "'status': rep.get('status')" in seg
     assert "'reason': rep.get('reason')" in seg
     assert "(rep or {}).get('report')" not in seg, '三形态兼容后不该再出现这段'
+
+
+def test_align_detail_is_reachable_by_get():
+    """路由钉：前端用 GET 取逐句对齐，必须登记在 GET_EXACT。
+
+    v1.4.92 只登记在 POST_EXACT，前端 fetch 默认 GET → 面板恒 404，
+    「逐句对齐/换画面」整条闭环从上线起就没通过。
+    """
+    src = open(os.path.join(ROOT, 'handler.py'), encoding='utf-8').read()
+    i = src.index('GET_EXACT = {')
+    j = src.index('POST_EXACT = {')
+    assert "'/api/align_detail'" in src[i:j], 'GET 路由表里必须能查到 align_detail'
+
+
+def test_handler_does_not_call_missing_self_safe_dir():
+    """源码钉：Handler 没有 _safe_dir 方法，写成 self._safe_dir 会静默变成「非法 run」。"""
+    src = open(os.path.join(ROOT, 'handler.py'), encoding='utf-8').read()
+    assert 'self._safe_dir(' not in src, '模块级函数必须用 _w._safe_dir(...)'

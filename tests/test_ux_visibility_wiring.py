@@ -94,3 +94,26 @@ def test_cache_bump_is_paired():
     m = re.findall(r'desktop\.(?:css|js)\?v=(\d+)', h)
     assert len(m) == 2 and len(set(m)) == 1, 'css/js 缓存戳必须成对且一致'
     assert int(m[0]) >= 59, '本轮必须 bump 到 v59 或更高'
+
+
+def test_desktop_shows_align_rate_and_reason():
+    """v1.4.100 对齐率可见：桌面版必须显示「多少句对上了」；没有数字时必须给原因。
+
+    以前桌面版整份 desktop.js 搜不到 align_summary —— 网页版有、产品主线没有，
+    主人只能凭肉眼看成片，也就永远觉得「怎么改都不如意」。
+    """
+    s = _text(JS)
+    h = _text(HTML)
+    assert 'id="exAlign"' in h, '导出视图要有对齐率容器'
+    assert '.ex-align' in _text(CSS)
+    assert 'function renderAlign(' in s, '缺少对齐率渲染函数'
+    assert "/api/align_detail?run=" in s, '必须读后端逐句报告，不能凭任务状态猜'
+    # 出片入口必须触发（否则只有手动点开才有）
+    i = s.index('function openExport(')
+    assert 'renderAlign(' in s[i:i + 600], 'openExport 必须调用 renderAlign'
+    # 没有数字 → 必须给一句人话原因，不许留空
+    j = s.index('function renderAlign(')
+    seg = s[j:j + 2600]
+    assert 'd.reason' in seg, '未校验时必须显示后端给的原因'
+    assert '对齐校验：' in seg, '空状态要有明确文案'
+    assert "st === 'error'" in seg, '出错与跳过要有不同口气'

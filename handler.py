@@ -2151,7 +2151,7 @@ class Handler(BaseHTTPRequestHandler):
                        'application/json')
             return
         try:
-            run_dir = self._safe_dir(_w.OUTDIR, run)
+            run_dir = _w._safe_dir(_w.OUTDIR, run)
         except Exception:
             self._send(200, json.dumps({'ok': False, 'error': '非法 run'}).encode('utf-8'),
                        'application/json')
@@ -2226,7 +2226,7 @@ class Handler(BaseHTTPRequestHandler):
                                             'error': '缺少 run/index/src_start/src_end'}).encode('utf-8'),
                            'application/json')
                 return
-            run_dir = self._safe_dir(_w.OUTDIR, run)
+            run_dir = _w._safe_dir(_w.OUTDIR, run)
             st = json.load(open(os.path.join(run_dir, 'tts_state.json'), encoding='utf-8'))
             items, skip, err = _w._build_fix_items(st, idx, vs, ve)
             if err:
@@ -2697,6 +2697,9 @@ class Handler(BaseHTTPRequestHandler):
         '/api/ai/config': '_get_ai_config',
         '/api/ai/test': '_get_ai_test',
         '/api/ai_status': '_get_ai_status',
+        # [v1.4.100] 前端一直用 GET 请求这个接口，但路由只登记在 POST_EXACT →
+        # 从 v1.4.92 起「逐句对齐」面板恒 404。两边都登记，GET 为主。
+        '/api/align_detail': '_get_align_detail',
         '/api/bili/search': '_get_bili_search',
         '/api/bili/status': '_get_bili_status',
         '/api/hardware': '_get_hardware',

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <title>一帧成片</title>
-<link rel="stylesheet" href="desktop.css?v=94">
+<link rel="stylesheet" href="desktop.css?v=95">
 </head>
 <body>
 <!-- SVG 图标库（线性 · currentColor 跟随变色） -->
@@ -508,6 +508,8 @@
         <div class="ex-head">✅ 成片已生成 <a id="exSrt" href="#" target="_blank" style="display:none;margin-left:10px;font-size:12px;color:var(--acc)">📄 字幕文件（narr.srt）</a></div>
         <video id="exPlayer" controls playsinline></video>
         <div class="ex-meta" id="exPath"></div>
+        <!-- v1.4.100 对齐率可见：出片后这里显示「多少句画面真在演解说说的事」 -->
+        <div class="ex-align" id="exAlign"></div>
         <div class="ex-actions">
           <button class="tb-btn" id="exCover"><svg class="ic"><use href="#i-film"/></svg>生成封面</button>
           <button class="tb-btn" id="exFolder"><svg class="ic"><use href="#i-folder"/></svg>打开所在文件夹</button>
@@ -880,6 +882,6 @@
   </div>
 </div>
 
-<script src="desktop.js?v=94"></script>
+<script src="desktop.js?v=95"></script>
 </body>
 </html>

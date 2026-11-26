@@ -498,6 +498,23 @@ canvas.tl-wave{position:absolute;left:0;right:0;bottom:0;width:100%;height:34px;
 .ex-meta{font-size:11.5px;color:var(--dim);max-width:90%;overflow:hidden;
   text-overflow:ellipsis;white-space:nowrap}
 .ex-actions{display:flex;gap:10px}
+/* v1.4.100 对齐率：成片后「多少句画面真在演解说说的事」。
+   没有数字时也必须给一句人话原因，不能空着（BASELINE 陷阱①）。 */
+.ex-align{max-width:92%;font-size:12px;line-height:1.55}
+.ex-align .al-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--txt)}
+.ex-align .al-rate{font-weight:600}
+.ex-align .al-ok{color:var(--ok,#3fb950)}
+.ex-align .al-warn{color:var(--warn,#d29922)}
+.ex-align .al-bad{color:var(--bad,#f85149)}
+.ex-align .al-dim{color:var(--dim);font-size:11px}
+.ex-align .al-list{margin:6px 0 0;padding:0;list-style:none;max-height:150px;overflow:auto;
+  border-top:1px solid var(--line);padding-top:6px}
+.ex-align .al-list li{font-size:11.5px;color:var(--dim);padding:1px 0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ex-align .al-list li b{font-weight:600}
+.ex-align .al-list li.v-match b{color:var(--ok,#3fb950)}
+.ex-align .al-list li.v-related b{color:var(--warn,#d29922)}
+.ex-align .al-list li.v-wrong b{color:var(--bad,#f85149)}
 
 /* ── 浮层与对话框 ── */
 .modal-mask{position:fixed;inset:0;background:rgba(4,7,14,.6);z-index:200;

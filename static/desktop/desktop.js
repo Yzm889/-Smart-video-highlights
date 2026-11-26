@@ -4484,12 +4484,71 @@ function pollCompose(runid){
     }
   }).promise.catch(() => { /* 失败已在 onError 里提示 */ });
 }
+/* ── v1.4.100 对齐率可见 ──
+   成片后如实告诉主人「多少句画面真在演解说说的事」。
+   没有数字时**必须给一句人话原因**（未启用看图模型 / 已关闭 / 出错 / 旧任务），
+   留空白等于让主人继续凭肉眼猜——这正是「怎么改都不如意」的机械原因。 */
+function renderAlign(runDir){
+  const box = $('exAlign'); if(!box) return;
+  if(!runDir){ box.innerHTML = ''; return; }
+  box.innerHTML = '<div class="al-line al-dim">对齐校验：读取中…</div>';
+  fetch('/api/align_detail?run=' + encodeURIComponent(runDir))
+    .then(r => r.json()).then(d => {
+      if(!d || !d.ok){
+        box.innerHTML = '<div class="al-line al-warn">⚠ 对齐校验：读取失败'
+          + (d && d.error ? '（' + _esc(d.error) + '）' : '') + '</div>';
+        return;
+      }
+      const s = d.summary || null;
+      const st = d.status || (s ? 'ok' : 'missing');
+      if(st === 'ok' && s && s.total){
+        const rate = Math.round(100 * (s.match || 0) / s.total);
+        const cls = rate >= 50 ? 'al-ok' : (rate >= 30 ? 'al-warn' : 'al-bad');
+        const rep = Array.isArray(d.report) ? d.report : [];
+        let html = '<div class="al-line"><span class="al-rate ' + cls + '">🎯 对齐 '
+          + (s.match || 0) + '/' + s.total + ' 句（' + rate + '%）</span>'
+          + '<span class="al-dim">match ' + (s.match || 0)
+          + ' · related ' + (s.related || 0) + ' · wrong ' + (s.wrong || 0) + '</span>'
+          + (d.judge ? '<span class="al-dim">尺子 ' + _esc(d.judge) + '</span>' : '')
+          + (rep.length ? '<button class="mini-btn" id="alToggle">逐句 ▾</button>' : '')
+          + '</div>';
+        if(rep.length){
+          html += '<ul class="al-list" id="alList" style="display:none">' + rep.map(it => {
+            const v = it.verdict || 'unknown';
+            const no = (it.index != null ? it.index : it.i);
+            const idx = Number(no);
+            return '<li class="v-' + _esc(v) + '"><b>' + _esc(v) + '</b> '
+              + (isNaN(idx) ? '' : (idx + 1) + '. ') + _esc(it.narr || '')
+              + (it.why ? ' <span class="al-dim">— ' + _esc(it.why) + '</span>' : '') + '</li>';
+          }).join('') + '</ul>';
+        }
+        box.innerHTML = html;
+        const tg = $('alToggle');
+        if(tg) tg.addEventListener('click', () => {
+          const l = $('alList'); if(!l) return;
+          const show = l.style.display === 'none';
+          l.style.display = show ? '' : 'none';
+          tg.textContent = show ? '收起 ▴' : '逐句 ▾';
+        });
+        return;
+      }
+      const why = d.reason || (st === 'missing' ? '这个任务没有对齐报告' : '本轮未校验');
+      box.innerHTML = '<div class="al-line al-warn">'
+        + (st === 'error' ? '⚠' : 'ℹ') + ' 对齐校验：' + _esc(why) + '</div>';
+    })
+    .catch(() => {
+      box.innerHTML = '<div class="al-line al-warn">⚠ 对齐校验：读取失败</div>';
+    });
+}
+
 function openExport(file){
   _lastExport = file;
   const pv = $('pvVideo'); if(pv) pv.pause();
   switchView('export');
   $('exPlayer').src = '/media/' + file;
   $('exPath').textContent = file;
+  // v1.4.100：出片后必须能看见「多少句画面真在演解说说的事」
+  renderAlign(file.split('/').slice(0, -1).join('/'));
   const srt = $('exSrt');
   if(srt){
     const runRel = file.split('/').slice(0, -1).join('/');
