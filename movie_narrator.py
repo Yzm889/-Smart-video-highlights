@@ -5177,14 +5177,35 @@ def _build_fix_items(state, idx, src_start, src_end):
 def _auto_verify_alignment(run_dir, final_path, progress=None, params=None):
     """出片后自动起后台线程跑逐句验证（不阻塞交付）。产物：
     run 目录 align_report.json + progress['align_summary']（前端可显示对齐率）。
-    默认开启（params.autoVerify=false 关）；VLM 未启用时静默跳过。"""
+    默认开启（params.autoVerify=false 关）。
+
+    【v1.4.100 必留痕】以前 VLM 未启用 / 片段为空 / 线程异常一律静默 return，
+    run 目录里连文件都没有，主人分不清「没这功能」和「跳过了」（BASELINE 陷阱①）。
+    现在任何结局都写 align_report.json：{status: ok|skipped|off|error, reason}，
+    并把同一句原因塞进 progress['align_note']，前端能直接显示为什么没有对齐率。"""
+    def _note(status, reason='', summary=None, report=None):
+        try:
+            _atomic_json_dump(os.path.join(run_dir, 'align_report.json'),
+                              {'status': status, 'reason': reason,
+                               'summary': summary, 'report': report or []})
+        except Exception as e:
+            _log.info('[DIAG] 对齐报告写入失败: %s' % str(e)[:100])
+        if progress is not None:
+            try:
+                progress['align_status'] = status
+                progress['align_note'] = reason
+            except Exception:
+                pass
+
     if not (params or {}).get('autoVerify', True):
+        _note('off', '已在参数里关闭自动校验（autoVerify=false）')
         return
     try:
         if not _w.vlm_enabled():
-            _log.info('[DIAG] 对齐验证跳过：VLM 未启用')
+            _note('skipped', '未启用看图模型（VLM），无法校验画面与解说是否同一件事')
             return
-    except Exception:
+    except Exception as e:
+        _note('skipped', '看图模型状态读取失败：%s' % str(e)[:60])
         return
 
     def _job():
@@ -5192,10 +5213,10 @@ def _auto_verify_alignment(run_dir, final_path, progress=None, params=None):
             with open(os.path.join(run_dir, 'composed_plan.json'), encoding='utf-8') as f:
                 segs = (json.load(f) or {}).get('segments') or []
             if not segs:
+                _note('skipped', 'composed_plan.json 里没有可校验的片段')
                 return
             report, n = _verify_final_alignment(final_path, segs, progress=progress)
-            _atomic_json_dump(os.path.join(run_dir, 'align_report.json'),
-                              {'summary': n, 'report': report})
+            _note('ok', '', n, report)
             if progress is not None:
                 try:
                     mt = n.get('total') or 0
@@ -5210,6 +5231,7 @@ def _auto_verify_alignment(run_dir, final_path, progress=None, params=None):
                       % (n.get('match', 0), n.get('related', 0), n.get('wrong', 0),
                          n.get('total', 0)))
         except Exception as e:
+            _note('error', '校验过程出错：%s' % str(e)[:100])
             _log.info('[DIAG] 对齐验证异常(不影响成片): %s' % str(e)[:120])
 
     threading.Thread(target=_job, daemon=True, name='align-verify').start()

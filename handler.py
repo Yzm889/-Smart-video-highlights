@@ -823,6 +823,8 @@ class Handler(BaseHTTPRequestHandler):
                 'queued': bool(p.get('queued')),
                 'tts_failures': p.get('tts_failures', []),   # [2.2] 失败段对前端可见
                 'align_summary': p.get('align_summary') or None,   # [v1.4.90] 成片对齐率
+                'align_status': p.get('align_status') or '',       # [v1.4.100] ok/skipped/off/error
+                'align_note': p.get('align_note') or '',           # [v1.4.100] 没对齐率时的人话原因
             })
         # 运行中的排前面，然后按时间倒序
         tasks.sort(key=lambda t: (t['done'], t['runid']), reverse=False)
@@ -2165,7 +2167,25 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 return None
 
-        rep = _load('align_report.json')
+        rep_raw = _load('align_report.json')
+        # [v1.4.100] 兼容三种落盘形态：
+        #   ① 旧纯数组（v1.4.91 及以前，基线 run-1-20261114 就是这种）
+        #   ② {summary, report}（v1.4.92~99）
+        #   ③ {status, reason, summary, report}（v1.4.100 起，跳过/出错也留痕）
+        # 以前这里把 report 一律当 dict 取键，碰到①的 list 会 AttributeError → 500。
+        if isinstance(rep_raw, list):
+            _cnt = {'match': 0, 'related': 0, 'wrong': 0, 'total': len(rep_raw)}
+            for _it in rep_raw:
+                _v = (_it or {}).get('verdict') if isinstance(_it, dict) else None
+                if _v in _cnt:
+                    _cnt[_v] += 1
+            rep = {'status': 'legacy', 'reason': '旧格式报告（无 judge 版本，数字不可比）',
+                   'summary': _cnt, 'report': rep_raw}
+        elif isinstance(rep_raw, dict):
+            rep = rep_raw
+        else:
+            rep = {'status': 'missing', 'reason': '这个任务没有产出对齐报告（旧任务或成片失败）',
+                   'summary': None, 'report': []}
         plan = _load('composed_plan.json') or {}
         scenes = _load('scene_descs.json') or []
         segs = []
@@ -2181,8 +2201,11 @@ class Handler(BaseHTTPRequestHandler):
                  'event': str(sc.get('event') or '')[:60]}
                 for k, sc in enumerate(scenes)]
         self._send(200, json.dumps({'ok': True, 'run': run,
-                                    'report': (rep or {}).get('report'),
-                                    'summary': (rep or {}).get('summary'),
+                                    'status': rep.get('status') or 'ok',
+                                    'reason': rep.get('reason') or '',
+                                    'judge': (rep.get('summary') or {}).get('judge') or '',
+                                    'report': rep.get('report') or [],
+                                    'summary': rep.get('summary'),
                                     'segments': segs, 'scenes': cand}).encode('utf-8'),
                    'application/json')
 
