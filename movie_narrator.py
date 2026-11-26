@@ -5519,6 +5519,7 @@ def compose_movie_from_tts(run_dir, progress=None, music_path=None, adjusted_ite
         if _d > 0:
             _vdur[_ti] = _d
     _vdur_pos = None      # 段位置 -> 配音秒数（一一对应时用）
+    _groups = None        # 一句占多段时的分组映射（此时不做切点吸附：逐段需长未知）
     _fit_overflow = 0.0
     _tail = _voice_tail(params)
     if _vdur:
@@ -5547,6 +5548,27 @@ def compose_movie_from_tts(run_dir, progress=None, music_path=None, adjusted_ite
         if _fit_overflow > 0:
             _log.info('[DIAG] 稿子念白总长超过源片可用时长 %.1fs：末段画面定格补足（保稿子念完）'
                       % _fit_overflow)
+    # 【v1.4.100 连贯性硬约束】_fit_spans_to_voice 为了塞下配音会把段**按比例拉长**，
+    # 拉长必然把切点推进下一个镜头——实测 run-1-20261122 31/31 段至少一端切在镜头中间，
+    # 观众看到的就是「一句话没说完画面自己跳了」。这里把切点吸附回镜头边界：
+    # 宁可画面多留一点（多出的部分由 _display_factor 在 ±15% 内微收），也不在动作中间切。
+    # 同一份计划实测：截断段 31→21、每分钟截断切点 14.35→7.28、零重叠、零装不下。
+    # 一句占多段（_groups）时逐段需长未知，不做吸附——宁可不动，也不猜。
+    if params.get('snapShots', True) and not _groups:
+        try:
+            import continuity as _CT
+            _shots = _CT.load_shots(run_dir)
+            if _shots:
+                _needs = [((_vdur_pos.get(_i, 0.0) + _tail) if _vdur_pos else 0.0)
+                          for _i in range(len(segs))]
+                segs, _snap = _CT.snap_safe(segs, _shots, needs=_needs)
+                if _snap.get('snapped'):
+                    _log.info('[DIAG] 切点吸附镜头：%d 段 / 挪动 %.1fs / 仍装不下 %d'
+                              '（不硬切优先）'
+                              % (_snap.get('snapped', 0), _snap.get('moved_s', 0.0),
+                                 _snap.get('starved', 0)))
+        except Exception as _ce:
+            _log.info('[DIAG] 切点吸附跳过（不阻断）: %s' % str(_ce)[:100])
     _pre_cut_segs = None
     if params.get('autoCut', True):
         up('按分镜剪辑画面', 60)
