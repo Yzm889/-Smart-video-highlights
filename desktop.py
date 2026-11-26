@@ -49,7 +49,18 @@ def _port_free(port):
 
 
 def _pick_port():
-    """优先 8765（与网页版一致）；被占用则找空闲端口（不跟别的实例抢）。"""
+    """优先 PORT 环境变量，其次 8765（与网页版一致），被占用则找空闲端口。
+
+    v1.4.100：以前固定 8765/8766/8767，PORT 被忽略——验收时想「另起一份干净
+    实例跑一遍」就会和主实例抢端口。webui_server 本来就认 PORT，桌面壳没接上。"""
+    try:
+        want = int(os.environ.get('PORT') or 0)
+    except Exception:
+        want = 0
+    if want > 0:
+        if _port_free(want):
+            return want
+        print('[启动] PORT=%d 已被占用，回落到自动挑选' % want, flush=True)
     for port in (8765, 8766, 8767):
         if _port_free(port):
             return port
