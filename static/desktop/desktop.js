@@ -3802,7 +3802,7 @@ function _ttsStateHint(v, cfg){
     return st;
   }
   const eng = (cfg.engine || 'auto');
-  // auto 的真实顺序是 _auto_order() = ['indextts2','qwen3tts']（克隆优先）
+  // auto 的真实顺序是 _auto_order() = ['indextts2','edge',...]（克隆优先；Qwen3 已于 2026-12-02 摘除）
   const name = (eng === 'indextts2') ? 'IndexTTS2'
              : (eng === 'qwen3tts')  ? 'Qwen3-TTS'
              : (t2.indextts2 ? 'IndexTTS2' : 'Qwen3-TTS');
@@ -3825,7 +3825,7 @@ function renderTtsInstalls(v){
   if(!box || !v) return;
   const st = v.tts2 || {};
   const rows = [
-    ['Qwen3-TTS · VoiceDesign', st.qwen3tts, '纯文字描述造音色，不用录参考音，离线运行', 'qwen3tts'],
+    ['Qwen3-TTS · VoiceDesign', st.qwen3tts, '仅用于「按文字描述造一条参考音」给 IndexTTS 克隆，不参与逐句配音', 'qwen3tts'],
     ['IndexTTS2', st.indextts2, '8 维情感 + 时长控制，自带示例音色', 'indextts2']
   ];
   // v1.4.84 引导行：先告诉用户「现在能不能跑、用的是谁」，再说缺什么
@@ -3833,7 +3833,7 @@ function renderTtsInstalls(v){
   const _lead = _usable
     ? ('✅ 现在就能配音：「自动」模式会用已装的 ' + (st.indextts2 ? 'IndexTTS2' : 'Qwen3-TTS')
        + '，另一个装不装都不影响当前使用。')
-    : '两个配音模型都未装：到下方「模型中心」装一个即可（推荐 Qwen3-TTS，可一键装权重+运行环境）。';
+    : 'IndexTTS 未装：到下方「模型中心」装 IndexTTS2 即可（推荐；装好后自动克隆优先）。';
   box.innerHTML = '<div class="set-row"><span class="env-badge '
       + (_usable ? 'ok' : 'bad') + '" style="flex:none">' + (_usable ? '可配音' : '待安装')
       + '</span><span class="hint" style="flex:1">' + _lead + '</span></div>'
@@ -3882,7 +3882,7 @@ let _setupTimer = null;
    在那之前不留一个装作能装的空壳。_setupTimer 保留给以后真接了安装接口时用。 */
 
 /* ── 设置：配音引擎与音色 ── */
-// auto 的真实顺序是 _auto_order() = ['indextts2','qwen3tts']（克隆优先，整片同一把嗓子），
+// auto 的真实顺序是 _auto_order() = ['indextts2','edge',...]（克隆优先，整片同一把嗓子），
 // 标签以前写成「Qwen3-TTS 优先」，与代码相反，用户按标签理解就会选错引擎。
 // 【2026-11-10】qwen3tts 这一项原来标「VoiceDesign（文字造音色）」——修完 P1-3 后
 // 它也是克隆（Qwen3 只负责按描述造那一条参考音，逐句合成由 IndexTTS2 克隆完成），
@@ -3917,13 +3917,16 @@ async function fillTtsSettings(){
     const v = await fetch('/api/tts/voices').then(r => r.json());
     const cfg = v.cfg || {};
     const st2 = v.tts2 || {};
+    // 【2026-12-02】Qwen3-TTS 逐句合成已摘除：它每句重新造一个发音人
+    // （实测 F0 离散 16.8%~19.3%），只剩「造参考音给 IndexTTS 克隆」的用途，
+    // 不再出现在引擎选项里。旧配置 engine='qwen3tts' 由后端映射为 auto。
     const _engines = [
       ['auto', _autoEngineLabel(st2)],
-      ['qwen3tts', _qwenEngineLabel(st2)],
       ['indextts2', 'IndexTTS2（情感 / 时长可控）']];
     $('setTtsEngine').innerHTML = _engines.map(e =>
       '<option value="' + e[0] + '">' + _esc(e[1]) + '</option>').join('');
-    $('setTtsEngine').value = cfg.engine || 'auto';
+    const _curEng = ['auto', 'indextts2'].indexOf(cfg.engine) >= 0 ? cfg.engine : 'auto';
+    $('setTtsEngine').value = _curEng;
     const _engHint = $('ttsEngineHint');
     if(_engHint) _engHint.textContent = _autoEngineHint(st2);
     $('setTtsVoice').innerHTML = (v.voices || []).map(n =>

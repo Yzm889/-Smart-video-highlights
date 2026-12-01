@@ -127,3 +127,24 @@ def test_qwen3tts_label_matches_its_real_behaviour():
     assert '克隆' in line, 'qwen3tts 的实际行为是「造参考音 + 克隆」，标签要写出来：%s' % line
     assert '文字造音色，无需录音' not in line, \
         '旧标签暗示逐句现造人，与 _engine_order_for(\'qwen3tts\') 已不符：%s' % line
+
+
+def test_qwen3tts_removed_from_explicit_order_too():
+    """2026-12-02 主人定：Qwen3-TTS 不再参与逐句配音（连显式选中也不行）。
+
+    它逐句 VoiceDesign 会每句重新造一个发音人（实测 F0 离散 16.8%~19.3%），
+    只保留「按文字描述造一条参考音」的用途（voice_ref → IndexTTS 克隆）。
+    旧配置 engine='qwen3tts' 仍要能跑：走与 auto 相同的链，不报错。
+    """
+    order = T._engine_order_for('qwen3tts')
+    assert order == ['indextts2', 'edge', 'chattts', 'sherpa', 'sapi'], order
+    assert 'qwen3tts' not in order
+
+
+def test_frontend_no_longer_offers_qwen3tts_engine():
+    """引擎下拉里不许再出现 qwen3tts；旧值要能落到 auto。"""
+    s = open(JS, encoding='utf-8').read()
+    i = s.index('const _engines = [')
+    seg = s[i:i + 500]
+    assert "'qwen3tts'" not in seg, '引擎下拉仍在提供 Qwen3-TTS'
+    assert "indexOf(cfg.engine) >= 0 ? cfg.engine : 'auto'" in s, '旧配置值必须回落到 auto'

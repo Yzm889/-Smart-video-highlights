@@ -1041,15 +1041,12 @@ def _engine_order_for(eng_set):
     # 子进程逐句重载 9GB 模型，实测 ~100s/句）。用户显式选 cosyvoice 不受此限。
     _cosy_fb = ['cosyvoice'] if (_COSY_IN_FALLBACK_CHAIN and cosyvoice_resident_ready()) else []
     if eng_set == 'qwen3tts':
-        # 【2026-11-10 修音色割裂：显式选 Qwen3 也必须走克隆】
-        # 以前这里是 ['qwen3tts', 'indextts2'] —— 首句起就逐句 VoiceDesign 现场造音色，
-        # 每条请求重新采样一个发音人（实测组内 F0 离散 16.8%~19.3%，贪心也 17.5%），
-        # 听感「一句一个人」。这正是主人报的「音色不稳定，昨天修过又出现」：
-        # v1.4.20 只改了 _auto_order()（auto 档），**显式选中引擎走这个直达分支、绕过了它**，
-        # 而主人的配置恰好是 engine='qwen3tts'，所以修好的是他没用到的路。
-        # 现在与 auto 一致：先让 IndexTTS2 拿「Qwen3 按文字描述造的那一条参考音」克隆
-        # （离散 1.4%），Qwen3 退到第二位，只在 IndexTTS2 不可用时才逐句兜底。
-        order = ['indextts2', 'qwen3tts']
+        # 【2026-12-02 摘除 Qwen3 逐句合成】主人定：这个模型不要了。
+        # 它唯一合理的用途是「按文字描述造一条参考音」（tts2_engines.voice_ref），
+        # 造完交给 IndexTTS2 克隆；逐句合成会让每句换一个发音人（实测 F0 离散
+        # 16.8%~19.3%，贪心解码也 17.5%），正是主人反复遇到的「音色不统一」。
+        # 保留 engine='qwen3tts' 这个旧配置值的兼容：行为等同 auto，不再逐句用 Qwen3。
+        order = ['indextts2', 'edge', 'chattts', 'sherpa', 'sapi']
     elif eng_set == 'indextts2':
         # 【v1.4.91 Qwen3 移出兜底链】主人 2026-11-15 实测：Qwen3 逐句兜底的
         # VoiceDesign「每句都像喊出来」，且音色逐句漂移是模型层问题修不掉。
