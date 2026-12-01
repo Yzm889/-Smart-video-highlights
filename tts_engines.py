@@ -924,19 +924,27 @@ _TTS_DEGRADE = {'from': None, 'to': None, 'msg': '', 'count': 0}
 _TTS_DEGRADE_LOCK = threading.Lock()
 
 
-def _tts_note_degrade(from_eng, to_eng):
-    """记录一次「首选引擎不可用 → 降级到备用引擎」。"""
+def _tts_note_degrade(from_eng, to_eng, detail=''):
+    """记录一次「首选引擎不可用 → 降级到备用引擎」。
+
+    detail：首选引擎失败的具体原因（超时 / 显存 / 加载失败…）。
+    【为什么必须带原因】2026-12-01 实测：整片 74 句全落到 qwen3tts（音色逐句漂移），
+    日志只有一行「降级：indextts2 → qwen3tts」，看不到是超时还是 OOM，
+    根本没法修。降级可以发生，但必须留下可追的因。"""
     if not from_eng or not to_eng or from_eng == to_eng:
         return
     msg = ('⚠️ 首选配音引擎 %s 不可用，已降级为 %s（音质/情感下降；'
            '可点「🔄 重试配音引擎」或在「🔊 本地配音引擎」换引擎）'
            % (_ENGINE_LABEL.get(from_eng, from_eng), _ENGINE_LABEL.get(to_eng, to_eng)))
+    if detail:
+        msg += '｜原因：' + str(detail)[:120]
     with _TTS_DEGRADE_LOCK:
         _TTS_DEGRADE['from'] = from_eng
         _TTS_DEGRADE['to'] = to_eng
         _TTS_DEGRADE['msg'] = msg
         _TTS_DEGRADE['count'] = int(_TTS_DEGRADE.get('count', 0)) + 1
-    print('[DIAG] TTS 降级：%s → %s' % (from_eng, to_eng))
+    print('[DIAG] TTS 降级：%s → %s%s'
+          % (from_eng, to_eng, ('｜原因：' + str(detail)[:160]) if detail else ''))
 
 
 def tts_degrade_msg():
@@ -1111,7 +1119,13 @@ def local_tts_speak(text, out_path):
         _tts_note_ok(eng)
         _TLS.tts_engine = eng
         if eng != preferred:
-            _tts_note_degrade(preferred, eng)
+            _det = getattr(_TLS, 'tts_last_fail', '') or ''
+            _TLS.tts_last_fail = ''
+            if _det.startswith(str(preferred) + '｜'):
+                _det = _det.split('｜', 1)[1]
+            else:
+                _det = ''
+            _tts_note_degrade(preferred, eng, detail=_det)
         return True, eng, path
 
     stem, _ext = os.path.splitext(out_path)
@@ -1221,6 +1235,9 @@ def local_tts_speak(text, out_path):
                 # 不接受 duration_factor（会当未知参数报错），只能事后调。
                 return _ok('indextts2', _apply_speed(wv, T2.rate_to_speed(rate)))
             _TLS.tts_last_code = _diag.get('code') or ''   # [2.2] 失败分类给编排层
+            # 留下失败原因，供 _ok() 在发生降级时一并写出（超时/显存/加载失败）
+            _TLS.tts_last_fail = 'indextts2｜%s｜%s' % (
+                _diag.get('reason') or '', _diag.get('note') or _diag.get('code') or '')
             _tts_note_fail('indextts2')
         elif eng == 'edge':
             if not edge_tts_available():
