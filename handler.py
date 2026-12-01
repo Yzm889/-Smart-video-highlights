@@ -1172,6 +1172,9 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             pass
         st['running'] = True
+        # [v1.4.100 诊断] 探针真跑一次就会把 qwen3:8b 灌回显存 5 分钟。配音期间若出现
+        # 这一行，说明上面的 is_task_running() 守卫没拦住（换页/闪黑窗的元凶）。
+        print('[DIAG] 本地推理探针执行（此刻无任务在跑）')
         def _job():
             try:
                 ok, msg = _w.local_llm_infer_probe(force=True)

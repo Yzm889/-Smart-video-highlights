@@ -1480,6 +1480,42 @@ def vlm_unload():
         return False
 
 
+_LLM_MIDTASK_DIAG_TS = [0.0]
+
+
+def _diag_llm_call_during_task():
+    """【v1.4.100 诊断】任务运行期间（尤其配音）有人调文本模型时，把调用链打出来。
+
+    实测（2026-12-01 run-1-20261201-235229）：配音全程每 10 句就被
+    「显存告急，已请出 qwen3:8b」一次——说明有谁在配音期间把它反复灌回显存
+    （换页、拖慢配音、worker 反复重启闪黑窗），但日志里从来看不出是谁。
+    这里 60 秒最多打一条，零开销（不任务运行时直接返回）。"""
+    try:
+        import logging as _lg
+        import sys as _s
+        import time as _t
+        import webui_server as _w
+        if not _w.is_task_running():
+            return
+        now = _t.time()
+        if now - _LLM_MIDTASK_DIAG_TS[0] < 60:
+            return
+        _LLM_MIDTASK_DIAG_TS[0] = now
+        chain = []
+        f = _s._getframe(1)
+        for _ in range(10):
+            if f is None:
+                break
+            n = f.f_code.co_name
+            if n not in ('_diag_llm_call_during_task', 'local_llm_chat'):
+                chain.append('%s@%d' % (n, f.f_lineno))
+            f = f.f_back
+        _lg.getLogger('framecut').info(
+            '[DIAG] 任务运行中调用了文本模型，调用链: %s' % ' <- '.join(chain))
+    except Exception:
+        pass
+
+
 def local_llm_chat(prompt, system=None, timeout=180, max_tokens=None):
     """调用本地 OpenAI 兼容端点生成文本（Ollama /v1/chat/completions）。失败抛异常。
 
@@ -1490,7 +1526,8 @@ def local_llm_chat(prompt, system=None, timeout=180, max_tokens=None):
     另外加**连续失败熔断**：实测本机（3060 12GB + 16GB 内存）配置 qwen3:14b-q4_K_M
     （9.28GB 权重）时，单次调用要 47~159 秒且间歇性 500；模型每次失败后不驻留，
     下一段又要重读 9.28GB 权重 → 磁盘 I/O 打满 + 页缓存抖动 → 整机卡死。
-    连续失败达阈值即熔断，本轮不再重复试，把「60 段 × 100s」压成「1 次失败 + 快速跳过」。"""
+    连续失败达阈值即熔断，本轮不再重复试，把「60 段 × 100s」    压成「1 次失败 + 快速跳过」。"""
+    _diag_llm_call_during_task()
     cfg = local_llm_cfg()
     if not cfg['base_url']:
         raise RuntimeError('本地模型未配置')
