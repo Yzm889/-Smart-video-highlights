@@ -778,20 +778,10 @@ def voice_ref(instruct=None):
     with _VOICE_REF_LOCK:
         if os.path.isfile(dst) and os.path.getsize(dst) > 20000:
             return dst
-        if not qwen3tts_ready():
-            return None
-        tmp = dst + '.tmp.wav'
-        if not qwen3tts_speak(VOICE_REF_TEXT, tmp, instruct=txt):
-            return None
-        if not os.path.isfile(tmp) or os.path.getsize(tmp) < 20000:
-            return None
-        try:
-            os.replace(tmp, dst)
-        except Exception:
-            return None
-        # 音色已经落盘，Qwen3 的显存在这条片子里再没用了；让给 IndexTTS2（6.6GB）。
-        _stop_engine(_QWEN)
-        return dst
+        # 【2026-12-02】Qwen3-TTS 已摘除（主人定）：不再用它造参考音。
+        # 返回 None → IndexTTS2 用仓库自带示例音，仍然「整片同一把嗓子」，
+        # 只失去「按文字描述定制音色」。历史缓存样本仍会被上面的分支复用。
+        return None
 
 
 _MODEL_SIZE_CACHE = {'t': 0.0, 'm': None, 'sz': 0}

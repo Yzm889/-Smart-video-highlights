@@ -148,3 +148,37 @@ def test_frontend_no_longer_offers_qwen3tts_engine():
     seg = s[i:i + 500]
     assert "'qwen3tts'" not in seg, '引擎下拉仍在提供 Qwen3-TTS'
     assert "indexOf(cfg.engine) >= 0 ? cfg.engine : 'auto'" in s, '旧配置值必须回落到 auto'
+
+
+def test_cosyvoice3_is_preferred_and_installer_targets_v3():
+    """2026-12-02：本地 CosyVoice 升到 3（Fun-CosyVoice3-0.5B-2512）。
+
+    三处必须同时对上，否则会出现「界面写 3、装的是 2、加载走 2」的假升级：
+      ① 目录优先级  Fun-CosyVoice3-0.5B > CosyVoice3-0.5B > CosyVoice2-0.5B
+      ② 安装器仓库  FunAudioLLM/Fun-CosyVoice3-0.5B-2512
+      ③ worker      AutoModel（v3 入口）/ <|endofprompt|> 前缀
+    """
+    eng = open(os.path.join(ROOT, 'tts_engines.py'), encoding='utf-8').read()
+    i = eng.index('COSYVOICE_MODEL_DIRS = [')
+    seg = eng[i:i + 400]
+    assert seg.index('Fun-CosyVoice3-0.5B') < seg.index('CosyVoice2-0.5B'), seg
+    assert "'cosyvoice': 'CosyVoice3（克隆音色）'" in eng
+
+    srv = open(os.path.join(ROOT, 'webui_server.py'), encoding='utf-8').read()
+    assert 'FunAudioLLM/Fun-CosyVoice3-0.5B-2512' in srv
+    assert 'iic/CosyVoice2-0.5B' not in srv, '安装器还在下 CosyVoice2'
+    assert srv.count('COSYVOICE3_MODEL_DIR') >= 3, '安装器必须固定装到 v3 目录'
+
+    w = open(os.path.join(ROOT, 'cosyvoice_worker.py'), encoding='utf-8').read()
+    assert 'AutoModel' in w, 'worker 必须优先用 v3 的 AutoModel 入口'
+    assert '<|endofprompt|>' in w, 'v3 的参考稿必须带 <|endofprompt|> 前缀'
+
+
+def test_qwen3_no_longer_creates_voice_ref():
+    """Qwen3 摘除后，voice_ref 不得再调用它；缓存样本仍可复用。"""
+    src = open(os.path.join(ROOT, 'tts2_engines.py'), encoding='utf-8').read()
+    i = src.index('def voice_ref(')
+    j = src.index('_MODEL_SIZE_CACHE', i)
+    seg = src[i:j]
+    assert 'qwen3tts_speak(' not in seg, 'voice_ref 仍在用 Qwen3 造参考音'
+    assert 'return None' in seg

@@ -34,10 +34,35 @@ except Exception:
 
 
 def _load_model(model_dir):
+    """加载 CosyVoice：优先 CosyVoice3（AutoModel），回退 CosyVoice2。
+
+    【2026-12-02 升到 CosyVoice3】官方现在主推 Fun-CosyVoice3-0.5B-2512，
+    入口类是 `AutoModel(model_dir=...)`（关键字参数），并且 zero-shot 的
+    prompt_text 需要 `You are a helpful assistant.<|endofprompt|>` 前缀；
+    CosyVoice2 用的是 `CosyVoice2(dir, ...)` 位置参数、无前缀。
+    两种都试，谁先可用用谁——旧权重不删也能继续跑。
+    """
+    _cls3 = None
+    try:
+        from cosyvoice.cli.cosyvoice import AutoModel as _cls3  # v3 官方入口
+    except Exception:
+        pass
+    if _cls3 is not None:
+        try:
+            print('[worker] 使用 AutoModel（CosyVoice3）', flush=True)
+            return _cls3(model_dir=model_dir), 'v3'
+        except Exception as _e:
+            print('[worker] AutoModel 加载失败，回退 CosyVoice2：%s' % _e, flush=True)
+    try:
+        from cosyvoice.cli.cosyvoice import CosyVoice3 as _C
+        print('[worker] 使用 CosyVoice3 类', flush=True)
+        return _C(model_dir, load_jit=False, load_trt=False, fp16=True), 'v3'
+    except Exception:
+        pass
     from cosyvoice.cli.cosyvoice import CosyVoice2
     # fp16：显存砍半（~2GB），留给同机的 Ollama 文字模型（实测它常驻占 9GB+，
     # fp32 会把 CosyVoice 挤到共享内存，每句慢 10 倍以上）；音质损失可忽略。
-    return CosyVoice2(model_dir, load_jit=False, load_trt=False, fp16=True)
+    return CosyVoice2(model_dir, load_jit=False, load_trt=False, fp16=True), 'v2'
 
 
 def _ref_prompt_text(ref_wav, explicit=None):
@@ -56,12 +81,18 @@ def _ref_prompt_text(ref_wav, explicit=None):
     return ''
 
 
-def _synth(model, text, ref_wav, out_path, prompt_text=''):
-    """zero-shot 声音克隆合成，成功返回 True。prompt_text 是参考音频的文字稿。"""
+def _synth(model, text, ref_wav, out_path, prompt_text='', ver='v2'):
+    """zero-shot 声音克隆合成，成功返回 True。prompt_text 是参考音频的文字稿。
+
+    ver='v3' 时给参考文字稿加官方前缀 `You are a helpful assistant.<|endofprompt|>`：
+    CosyVoice3 用 <|endofprompt|> 分隔「指令/参考文本」与正文，缺了它会把参考稿
+    当成正文继续念（官方 example 与第三方接入文档都是这么写的）。"""
     import torchaudio
     d = os.path.dirname(os.path.abspath(out_path))
     if d:
         os.makedirs(d, exist_ok=True)
+    if ver == 'v3' and prompt_text and '<|endofprompt|>' not in prompt_text:
+        prompt_text = 'You are a helpful assistant.<|endofprompt|>' + prompt_text
     for i, j in enumerate(model.inference_zero_shot(
             text, prompt_text or '', ref_wav, zero_shot_spk_id='', stream=False)):
         torchaudio.save(out_path, j['tts_speech'], model.sample_rate)
@@ -76,7 +107,7 @@ def serve(model_dir):
     t0 = time.time()
     print(json.dumps({'ok': True, 'event': 'loading'}, ensure_ascii=False), flush=True)
     try:
-        model = _load_model(model_dir)
+        model, _ver = _load_model(model_dir)
     except Exception as e:
         print(json.dumps({'ok': False, 'error': 'load failed: %s' % e, 'traceback': traceback.format_exc()[-400:]}, ensure_ascii=False), flush=True)
         sys.exit(1)
@@ -100,7 +131,7 @@ def serve(model_dir):
                 print(json.dumps({'ok': False, 'error': '参考音频缺文字稿（zero-shot 必须），请放置 %s' % (os.path.splitext(ref)[0] + '.txt')}, ensure_ascii=False), flush=True)
                 continue
             t1 = time.time()
-            ok = _synth(model, txt, ref, out, pt)
+            ok = _synth(model, txt, ref, out, pt, ver=_ver)
             print(json.dumps({'ok': bool(ok), 'out': out, 'sec': round(time.time() - t1, 1)}, ensure_ascii=False), flush=True)
         except Exception as e:
             print(json.dumps({'ok': False, 'error': str(e)[:300], 'traceback': traceback.format_exc()[-300:]}, ensure_ascii=False), flush=True)
@@ -120,13 +151,13 @@ def one_shot(txt_file, out_path, model_dir, ref_wav):
         print(f'FAIL: model dir not found: {model_dir}')
         sys.exit(1)
     print('[CosyVoice] loading model...', flush=True)
-    model = _load_model(model_dir)
+    model, _ver = _load_model(model_dir)
     print('[CosyVoice] synthesizing...', flush=True)
     pt = _ref_prompt_text(ref_wav)
     if not pt:
         print('FAIL: ref transcript missing: %s' % (os.path.splitext(ref_wav)[0] + '.txt'))
         sys.exit(1)
-    ok = _synth(model, text, ref_wav, out_path, pt)
+    ok = _synth(model, text, ref_wav, out_path, pt, ver=_ver)
     print('OK' if ok else 'FAIL: output too small or missing')
     sys.exit(0 if ok else 1)
 

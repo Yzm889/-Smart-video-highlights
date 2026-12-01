@@ -34,6 +34,7 @@ cosyvoice_speak = tts_engines.cosyvoice_speak
 _COSYVOICE = tts_engines._COSYVOICE
 COSYVOICE_REPO_DIR = tts_engines.COSYVOICE_REPO_DIR
 COSYVOICE_MODEL_DIR = tts_engines.COSYVOICE_MODEL_DIR
+COSYVOICE3_MODEL_DIR = tts_engines.COSYVOICE_MODEL_DIRS[0]   # 安装器固定装 v3
 COSYVOICE_VENV_PY = tts_engines.COSYVOICE_VENV_PY
 _sherpa_ready = tts_engines._sherpa_ready
 sherpa_model_key = tts_engines.sherpa_model_key
@@ -5052,10 +5053,10 @@ def cosyvoice_install_async():
             rc, err = _run_pip(pip, ['install', 'modelscope'] + MIRROR, timeout=300, label='modelscope')
             # 5. 下载模型（ModelScope国内镜像）
             # 检查是否已有模型文件，有则跳过下载
-            os.makedirs(os.path.dirname(COSYVOICE_MODEL_DIR), exist_ok=True)
+            os.makedirs(os.path.dirname(COSYVOICE3_MODEL_DIR), exist_ok=True)
             existing_files = []
             try:
-                existing_files = os.listdir(COSYVOICE_MODEL_DIR)
+                existing_files = os.listdir(COSYVOICE3_MODEL_DIR)
             except Exception:
                 pass
             has_model = any(f.endswith('.pt') or f.endswith('.onnx') or f == 'config.yaml' for f in existing_files)
@@ -5073,7 +5074,7 @@ def cosyvoice_install_async():
                             # 检查模型目录大小，估算进度
                             try:
                                 total = 0
-                                for root, dirs, files in os.walk(COSYVOICE_MODEL_DIR):
+                                for root, dirs, files in os.walk(COSYVOICE3_MODEL_DIR):
                                     for f in files:
                                         total += os.path.getsize(os.path.join(root, f))
                                 gb = total / (1024**3)
@@ -5083,12 +5084,12 @@ def cosyvoice_install_async():
                                 TTS_SETUP.update(pct=min(base_pct + secs // 60, 90), msg='正在下载模型（已等%d分钟）…' % (secs // 60))
                 _dl_hb = _th.Thread(target=_dl_heartbeat, args=(_stop_dl, 65), daemon=True)
                 _dl_hb.start()
-                TTS_SETUP.update(pct=65, msg='下载 CosyVoice2-0.5B 模型（约9GB，国内镜像，需10-20分钟）…')
+                TTS_SETUP.update(pct=65, msg='下载 CosyVoice3 模型（Fun-CosyVoice3-0.5B，国内镜像，约 10 分钟）…')
                 dl_script = os.path.join(_paths.data_root(HERE), '_cosyvoice_dl.py')
                 with open(dl_script, 'w', encoding='utf-8') as f:
                     f.write('''from modelscope import snapshot_download
-snapshot_download("iic/CosyVoice2-0.5B", local_dir=r"%s")
-''' % COSYVOICE_MODEL_DIR.replace('\\', '\\\\'))
+snapshot_download("FunAudioLLM/Fun-CosyVoice3-0.5B-2512", local_dir=r"%s")
+''' % COSYVOICE3_MODEL_DIR.replace('\\', '\\\\'))
                 try:
                     r = subprocess.run([py, dl_script], capture_output=True, timeout=3600, cwd=HERE,
                                    creationflags=_NO_WIN)

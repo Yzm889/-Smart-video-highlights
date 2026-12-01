@@ -51,7 +51,15 @@ _COSY_IN_FALLBACK_CHAIN = True
 # 由安装器重建（与 tts2/venv 同一策略）。
 _DATA_ROOT = _paths.data_root(HERE)
 COSYVOICE_REPO_DIR = os.path.join(_DATA_ROOT, 'CosyVoice')
-COSYVOICE_MODEL_DIR = os.path.join(_DATA_ROOT, 'models', 'cosyvoice', 'CosyVoice2-0.5B')
+# 【2026-12-02 升 CosyVoice3】官方现主推 Fun-CosyVoice3-0.5B-2512（9 语种/18 方言，
+# 指令控制更强）。按 v3 → v3(旧命名) → v2 的顺序找权重，旧权重不删也能继续用。
+COSYVOICE_MODEL_DIRS = [
+    os.path.join(_DATA_ROOT, 'models', 'cosyvoice', 'Fun-CosyVoice3-0.5B'),
+    os.path.join(_DATA_ROOT, 'models', 'cosyvoice', 'CosyVoice3-0.5B'),
+    os.path.join(_DATA_ROOT, 'models', 'cosyvoice', 'CosyVoice2-0.5B'),
+]
+COSYVOICE_MODEL_DIR = next((d for d in COSYVOICE_MODEL_DIRS if os.path.isdir(d)),
+                           COSYVOICE_MODEL_DIRS[0])
 COSYVOICE_VENV_PY = os.path.join(_DATA_ROOT, '.venv_cosyvoice', 'Scripts', 'python.exe')
 SHERPA_TTS_MODELS = {
     'melo-zh': {
@@ -915,7 +923,7 @@ def _tts_force_downgrade(eng):
 # ---------------------------------------------------------------------------
 _ENGINE_LABEL = {
     'edge': 'edge-tts（情感/顿挫最好）',
-    'cosyvoice': 'CosyVoice（克隆音色）',
+    'cosyvoice': 'CosyVoice3（克隆音色）',
     'chattts': 'ChatTTS',
     'sherpa': '离线模型（断网可用）',
     'sapi': '系统 SAPI（机器音·音质最差）',

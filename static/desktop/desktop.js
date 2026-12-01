@@ -3824,15 +3824,15 @@ function renderTtsInstalls(v){
   const box = $('ttsInstalls');
   if(!box || !v) return;
   const st = v.tts2 || {};
+  // 【2026-12-02】Qwen3-TTS 整条摘除（主人定）：不再下载、不再出现在安装列表。
   const rows = [
-    ['Qwen3-TTS · VoiceDesign', st.qwen3tts, '仅用于「按文字描述造一条参考音」给 IndexTTS 克隆，不参与逐句配音', 'qwen3tts'],
-    ['IndexTTS2', st.indextts2, '8 维情感 + 时长控制，自带示例音色', 'indextts2']
+    ['IndexTTS2', st.indextts2, '8 维情感 + 时长控制，整片同一把嗓子', 'indextts2']
   ];
   // v1.4.84 引导行：先告诉用户「现在能不能跑、用的是谁」，再说缺什么
-  const _usable = st.qwen3tts || st.indextts2;
+  const _usable = !!st.indextts2;
   const _lead = _usable
-    ? ('✅ 现在就能配音：「自动」模式会用已装的 ' + (st.indextts2 ? 'IndexTTS2' : 'Qwen3-TTS')
-       + '，另一个装不装都不影响当前使用。')
+    ? ('✅ 现在就能配音：「自动」模式会用已装的 ' + 'IndexTTS2'
+       + '（整片同一把嗓子）。')
     : 'IndexTTS 未装：到下方「模型中心」装 IndexTTS2 即可（推荐；装好后自动克隆优先）。';
   box.innerHTML = '<div class="set-row"><span class="env-badge '
       + (_usable ? 'ok' : 'bad') + '" style="flex:none">' + (_usable ? '可配音' : '待安装')
@@ -3922,10 +3922,11 @@ async function fillTtsSettings(){
     // 不再出现在引擎选项里。旧配置 engine='qwen3tts' 由后端映射为 auto。
     const _engines = [
       ['auto', _autoEngineLabel(st2)],
-      ['indextts2', 'IndexTTS2（情感 / 时长可控）']];
+      ['indextts2', 'IndexTTS2（情感 / 时长可控）'],
+      ['cosyvoice', 'CosyVoice3（中文方言 / 克隆）']];
     $('setTtsEngine').innerHTML = _engines.map(e =>
       '<option value="' + e[0] + '">' + _esc(e[1]) + '</option>').join('');
-    const _curEng = ['auto', 'indextts2'].indexOf(cfg.engine) >= 0 ? cfg.engine : 'auto';
+    const _curEng = ['auto', 'indextts2', 'cosyvoice'].indexOf(cfg.engine) >= 0 ? cfg.engine : 'auto';
     $('setTtsEngine').value = _curEng;
     const _engHint = $('ttsEngineHint');
     if(_engHint) _engHint.textContent = _autoEngineHint(st2);
