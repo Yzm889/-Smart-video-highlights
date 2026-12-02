@@ -43,11 +43,26 @@ def index_stats(scene_descs):
             for r in rows]
     cnt = Counter(keys)
     dup = sum(v for v in cnt.values() if v > 1)
+    # 【2026-12-02 新增】跨场景重复：同一描述出现在**不相邻**的位置。
+    # 相邻重复可能是真长镜头（连续画面描述本就一样，可接受）；隔了几十帧
+    # 又冒出同一句描述，才是最伤召回的「复用串味」（实测曾有 21 帧跨度
+    # 168 秒全同一句）。两个数一起看才能判断是别的问题还是复用问题。
+    far_dup = 0
+    pos = {}
+    for i, k in enumerate(keys):
+        pos.setdefault(k, []).append(i)
+    for k, idxs in pos.items():
+        if len(idxs) < 2:
+            continue
+        # 该描述的所有出现里，只要有不与上一处相邻的，就算一次跨场景重复
+        non_adjacent = sum(1 for a, b in zip(idxs, idxs[1:]) if b - a > 1)
+        far_dup += non_adjacent
     ev = [str(r.get('event') or '').strip() for r in rows]
     dlg = [str(r.get('dialogue') or '').strip() for r in rows]
     return {
         'n': n,
         'dup_ratio': round(100.0 * dup / n, 1),
+        'far_dup_ratio': round(100.0 * far_dup / n, 1),
         'max_dup_group': cnt.most_common(1)[0][1] if cnt else 0,
         'top_dup_sample': (cnt.most_common(1)[0][0][:40] if cnt else ''),
         'empty': sum(1 for e in ev if len(e) < 2),
@@ -107,6 +122,8 @@ def text(r):
     lines = ['%s：%d 个镜头' % (r['run'], i['n']),
              '  描述完全重复：%d 个镜头（%.0f%%，最大一组 %d 个）  目标 <15%%'
              % (round(i['dup_ratio'] * i['n'] / 100.0), i['dup_ratio'], i['max_dup_group']),
+             '  其中跨场景重复：%.0f%%（相邻重复可能是真长镜头，这个数才是复用串味）'
+             % i.get('far_dup_ratio', 0),
              '  最高频重复：%s' % (i['top_dup_sample'] or '无'),
              '  空描述 %d 个；event 平均 %.1f 字；台词覆盖 %.0f%%'
              % (i['empty'], i['event_len'], i['dialogue_cov'])]

@@ -58,3 +58,23 @@ def test_match_stats_flags_ties():
 def test_match_stats_empty_inputs():
     assert Q.match_stats([], ['x']) == {}
     assert Q.match_stats([_sc(0, 'A')], []) == {}
+
+
+def test_far_dup_distinguishes_adjacent_from_distant():
+    """相邻重复（真长镜头）与跨场景重复必须分开统计。
+
+    实测教训：21 帧跨度 168 秒全同一句描述，但它们是**相邻**的（连续抽样），
+    far_dup 应为 0——说明重复不是"复用串味到远处"，而是同一静止镜头被重复记录。
+    隔开再出现同一描述，才是真的复用串味，far_dup 必须报出来。
+    """
+    # 相邻重复：4 条相同的连续镜头
+    adjacent = [_sc(i, '男人扶着栏杆') for i in range(4)]
+    s = Q.index_stats(adjacent)
+    assert s['dup_ratio'] == 100.0
+    assert s['far_dup_ratio'] == 0.0, '相邻重复不算跨场景'
+
+    # 远处重复：同描述出现两次，中间隔了别的镜头
+    distant = [_sc(0, '男人扶着栏杆'), _sc(1, '汽车爆炸', loc='街道'),
+               _sc(2, '女人在哭', loc='卧室'), _sc(3, '男人扶着栏杆')]
+    s2 = Q.index_stats(distant)
+    assert s2['far_dup_ratio'] > 0, '隔开再现的同描述必须计入跨场景重复'

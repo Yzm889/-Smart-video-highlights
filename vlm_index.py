@@ -191,6 +191,40 @@ def _tier_field_spec(fields):
     return _TIER_FIELD_SPEC.get(int(fields or 5)) or _TIER_FIELD_SPEC[5]
 
 
+def _merge_same_shots(rows, gap_max=6.0, keys=('location', 'characters', 'event')):
+    """合并「相邻 + 描述完全相同」的镜头为一条，时间窗延长到最后一条的 end。
+
+    为什么需要（2026-12-02 实测）：抽样间隔 8 秒，而静止长镜头可持续 169 秒，
+    于是同一画面被采样 21 次、生成 21 条一模一样的索引。后果有两个：
+      1. 索引重复率 64%，自己分不出镜头；
+      2. 打分并列率 74%（76 句里多数最高分被 ≥3 个相同镜头并列），选镜等于抽签。
+    这不是 VLM 描述不准，是「同一镜头被重复记录」。
+
+    只合并**时间相接**（r.start - prev.end <= gap_max）且指定字段全同的相邻条目；
+    中间隔了别的镜头就不合并——那才是真的两个相似但不同的镜头。
+    返回新列表，不修改入参。
+    """
+    rows = list(rows or [])
+    if not rows:
+        return []
+    merged = [dict(rows[0])]
+    for r in rows[1:]:
+        prev = merged[-1]
+        same = all(str(prev.get(k) or '') == str(r.get(k) or '') for k in keys)
+        try:
+            contiguous = float(r.get('start', 0)) - float(prev.get('end', 0)) <= gap_max
+        except (TypeError, ValueError):
+            contiguous = False
+        if same and contiguous:
+            try:
+                prev['end'] = max(float(prev.get('end', 0)), float(r.get('end', 0)))
+            except (TypeError, ValueError):
+                pass
+            continue
+        merged.append(dict(r))
+    return merged
+
+
 def _detect_opening(scene_descs, asr, vdur, opening_window=90.0):
     """A1 片头识别：识别「片头 logo/主题曲」区段，返回正片起点 content_start。
 
@@ -484,18 +518,34 @@ def _vlm_sample_timeline(video_path, vdur, asr, run_dir, progress=None, interval
     # 会把**细微动作**一起抹掉——一个接吻、一个眼神变化就此消失，正是用户要的
     # 「打戏、吻戏」被漏掉的原因。档位越高阈值越严：0.60 → 0.85 → 0.93 → 0.97。
     _SIM_THRESHOLD = float(_T.get('sim', 0.85))
+    # 【2026-12-02 修重复率】复用必须限跨度。
+    # 实测 run-1-20261201-235229：21 帧、跨越 168.6 秒全是同一句描述
+    # 「走廊|穿深色衬衫的男人|男人右手扶着栏杆身体前倾」——因为 64x64 灰度
+    # 相似度把同类室内场景判成相似，leader 描述被广播到两分多钟，动作变化
+    # 全被抹掉。结果 150 帧里 96 帧描述完全重复（64%），索引自己分不出镜头。
+    # 同一镜头再像也不该横跨两分钟：限制复用只发生在 leader 之后 _REUSE_SPAN
+    # 秒内，超出强制重新分析（换 leader）。≈3 个抽样间隔，既保留长镜头内
+    # 的复用收益，又不会跨场景串味。
+    _REUSE_SPAN = max(3.0 * float(interval), 12.0)
     _reuse = {}          # idx -> leader_idx（当前帧复用leader的分析结果）
     _key_frames = []     # 需要VLM分析的关键帧列表（子集 of need_vlm）
     for _item in need_vlm:
         _idx, _ts, _fp = _item
-        if _key_frames and _frame_similarity(_key_frames[-1][2], _fp) >= _SIM_THRESHOLD:
-            _reuse[_idx] = _key_frames[-1][0]  # 复用前一个关键帧的结果
-        else:
-            _reuse[_idx] = _idx  # 自己是leader
+        _reused = False
+        if _key_frames:
+            _lead = _key_frames[-1]
+            # 双条件缺一不可：图像够像 + 距 leader 的时间够近
+            if (_frame_similarity(_lead[2], _fp) >= _SIM_THRESHOLD
+                    and abs(float(_ts) - float(_lead[1])) <= _REUSE_SPAN):
+                _reuse[_idx] = _lead[0]   # 复用前一个关键帧的结果
+                _reused = True
+        if not _reused:
+            _reuse[_idx] = _idx           # 自己是leader
             _key_frames.append(_item)
     _vlm_saved = len(need_vlm) - len(_key_frames)
-    _log.info('[DIAG] 画面索引开始: %d个抽样点 → %d个关键帧（复用省%d帧）'
-              % (len(sample_times), len(_key_frames), _vlm_saved))
+    _log.info('[DIAG] 画面索引开始: %d个抽样点 → %d个关键帧（复用省%d帧，'
+              '单次复用跨度≤%.0fs）'
+              % (len(sample_times), len(_key_frames), _vlm_saved, _REUSE_SPAN))
 
     # === 断点续跑标识：用「场景起始时间」而非索引，视频/间隔变化都不会串号 ===
     def _start_key_of(ts, idx=None):
@@ -679,6 +729,14 @@ def _vlm_sample_timeline(video_path, vdur, asr, run_dir, progress=None, interval
         })
 
     results.sort(key=lambda x: x['start'])
+
+    # 【2026-12-02 修重复率】相邻且描述完全相同的镜头合并成一条（见 _merge_same_shots）
+    _before = len(results)
+    results = _merge_same_shots(results, gap_max=float(interval) * 0.75)
+    if len(results) < _before:
+        _log.info('[DIAG] 索引合并同镜头: %d → %d 条（合并 %d 条重复描述）'
+                  % (_before, len(results), _before - len(results)))
+
     _log.info(f'[DIAG] VLM均匀抽样(批量+差分复用): {len(sample_times)}个点, VLM {vlm_count}次(原需{len(need_vlm)}次, 复用省{_vlm_saved}帧), 跳过{skip_count}个无台词')
     # [S1 缺陷修复] 仅全部完成且无失败批次时写缓存：
     # 取消/失败写部分结果会污染缓存，后续任务命中后缺口永久化、断点续跑被短路。
