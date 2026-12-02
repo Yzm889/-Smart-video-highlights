@@ -3954,7 +3954,7 @@ async function fillTtsSettings(){
       headers:{'Content-Type':'application/json'}, body: '{}'}).then(r => r.json()).catch(() => null);
     $('setCosyVoice').innerHTML = ((cv && cv.voices) || []).map(x =>
       '<option value="' + _esc(x.name) + '">' + _esc(x.name) + (x.custom ? '（克隆）' : '') + '</option>').join('');
-    $('setCosyVoice').value = cfg.cosy_voice || '中文女';
+    $('setCosyVoice').value = cfg.cosy_voice || '解说男';
     const _cm = $('setCosyMode'), _cr = $('setCosyRate');
     if(_cm) _cm.value = cfg.cosy_mode || 'plain';
     if(_cr) _cr.value = String(cfg.cosy_rate || 5.0);

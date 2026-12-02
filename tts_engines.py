@@ -140,7 +140,8 @@ def tts_local_cfg():
     return {'engine': str(c.get('engine') or 'auto').lower(),
             'voice': str(c.get('voice') or 'zh-CN-XiaoxiaoNeural').strip(),
             'rate': rate or '+0%',
-            'cosy_voice': str(c.get('cosy_voice') or '中文女').strip(),
+            # 默认解说男（安装器生成）；老机器只有中文女时由 _cosyvoice_ref_wav 回落
+            'cosy_voice': str(c.get('cosy_voice') or '解说男').strip(),
             'instruct': str(c.get('instruct') or '').strip(),
             'emotion': emo,
             'emotion_alpha': ea,
@@ -624,13 +625,38 @@ def _cosy_serve_synth(txt, out_path, ref_wav, prompt_text='', timeout=300, instr
 
 
 def _cosyvoice_ref_wav():
-    """按配置音色名找参考音频（zero-shot 克隆的音色来源）；找不到返回 None。"""
+    """按配置音色名找参考音频（zero-shot 克隆的音色来源）；找不到返回 None。
+
+    【兜底顺序 2026-12-02 调整】配置音色 → **解说男** → 中文女 → 目录第一个。
+    原因：官方示例音「中文女」是温柔女声，拿它念悬疑解说会变成「讲童话」
+    （主人原话）。安装器现在会优先生成「解说男」（见 webui_server 的
+    _make_narration_ref），所以这里把它排在中文女之前，保证新装开箱即用是
+    解说音色；老版本只装了中文女的，仍能回落到它，不会没声音。
+    """
     _cv = tts_local_cfg().get('cosy_voice') or _COSYVOICE['voice']
     _ref_dir = os.path.join(_paths.data_root(HERE), 'models', 'cosyvoice', 'voices')
-    for cand in (_cv + '.wav', _cv + '.mp3', '中文女.wav', '中文女.mp3'):
+    # 【向后兼容】旧配置存的是「中文女」（官方温柔女声，念悬疑稿像讲童话）。
+    # 若这台机器已经生成了「解说男」，就自动切过去，让老用户升级即得正确音色；
+    # 只有没有解说男时才继续用中文女（保证不哑）。
+    if _cv in ('中文女', ''):
+        for _alt in ('解说男.wav', '解说男.mp3'):
+            if os.path.exists(os.path.join(_ref_dir, _alt)):
+                _cv = '解说男'
+                break
+    cands = [_cv + '.wav', _cv + '.mp3',
+             '解说男.wav', '解说男.mp3',
+             '中文女.wav', '中文女.mp3']
+    for cand in cands:
         p = os.path.join(_ref_dir, cand)
         if os.path.exists(p):
             return p
+    # 最后兜底：目录里任意一个 wav（用户可能自己放了自定义音色）
+    try:
+        for f in sorted(os.listdir(_ref_dir)):
+            if f.lower().endswith(('.wav', '.mp3')):
+                return os.path.join(_ref_dir, f)
+    except Exception:
+        pass
     return None
 
 

@@ -186,6 +186,52 @@ def test_frontend_wires_cosy_controls():
     assert "_cr.value = String(cfg.cosy_rate || 5.0)" in js
 
 
+def test_default_ref_prefers_narration_voice(monkeypatch, tmp_path):
+    """有解说男时，旧配置「中文女」必须自动切到解说男。"""
+    import shutil
+    vdir = tmp_path / 'models' / 'cosyvoice' / 'voices'
+    vdir.mkdir(parents=True)
+    (vdir / '解说男.wav').write_bytes(b'x' * 30000)
+    (vdir / '中文女.wav').write_bytes(b'x' * 30000)
+
+    import paths
+    monkeypatch.setattr(paths, 'data_root', lambda h: str(tmp_path))
+    monkeypatch.setattr(T, 'tts_local_cfg',
+                        lambda: {'cosy_voice': '中文女'})
+    p = T._cosyvoice_ref_wav()
+    assert p and os.path.basename(p) == '解说男.wav', '应自动切到解说男'
+
+
+def test_default_ref_falls_back_to_female(monkeypatch, tmp_path):
+    """只有中文女时仍能用（不哑）。"""
+    vdir = tmp_path / 'models' / 'cosyvoice' / 'voices'
+    vdir.mkdir(parents=True)
+    (vdir / '中文女.wav').write_bytes(b'x' * 30000)
+
+    import paths
+    monkeypatch.setattr(paths, 'data_root', lambda h: str(tmp_path))
+    monkeypatch.setattr(T, 'tts_local_cfg',
+                        lambda: {'cosy_voice': '中文女'})
+    p = T._cosyvoice_ref_wav()
+    assert p and os.path.basename(p) == '中文女.wav'
+
+
+def test_narration_ref_built_from_indextts2(monkeypatch, tmp_path):
+    """安装器优先从 IndexTTS2 已有参考音复制，而不是官方温柔示例音。"""
+    import webui_server as S
+    import tts2_engines as T2
+    src_dir = tmp_path / 'bin'
+    src_dir.mkdir()
+    src = src_dir / 'voice_ref_aaa.wav'
+    src.write_bytes(b'R' * 40000)
+    monkeypatch.setattr(T2, 'BIN_DIR', str(src_dir))
+    voices = tmp_path / 'voices'
+    out = S._make_narration_ref(str(voices))
+    assert out and os.path.basename(out) == '解说男.wav'
+    assert (voices / '解说男.txt').exists()
+    assert os.path.getsize(out) == 40000
+
+
 def test_handler_whitelists_cosy_fields():
     hd = open(os.path.join(ROOT, 'handler.py'), encoding='utf-8').read()
     assert "cmode in ('plain', 'story')" in hd

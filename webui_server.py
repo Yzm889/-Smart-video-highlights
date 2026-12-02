@@ -5120,18 +5120,21 @@ snapshot_download("FunAudioLLM/Fun-CosyVoice3-0.5B-2512", local_dir=r"%s")
             try:
                 _vdir = os.path.join(DATA_ROOT, 'models', 'cosyvoice', 'voices')
                 os.makedirs(_vdir, exist_ok=True)
-                _default_ref = os.path.join(_vdir, '中文女.wav')
-                if not os.path.exists(_default_ref):
-                    _asset = os.path.join(COSYVOICE_REPO_DIR, 'asset', 'zero_shot_prompt.wav')
-                    if os.path.exists(_asset):
-                        import shutil as _sh2
-                        _sh2.copyfile(_asset, _default_ref)
-                # zero-shot 克隆必须「参考音频+文字稿」成对（缺失会合成乱码音节）；
-                # 这是官方示例音色的标准文字稿（CosyVoice/example.py 同款）
-                _sidecar = os.path.join(_vdir, '中文女.txt')
-                if not os.path.exists(_sidecar):
-                    with open(_sidecar, 'w', encoding='utf-8') as _sf:
-                        _sf.write('希望你以后能够做的比我还好呦。')
+                # 首选：现场生成「解说男」（edge-tts 云健，浑厚男声），音频不入库。
+                # 失败才回落官方示例音「中文女」——它是温柔女声，念悬疑稿像讲童话，
+                # 仅作「有声音比没声音好」的最后保障。
+                if not _make_narration_ref(_vdir):
+                    _default_ref = os.path.join(_vdir, '中文女.wav')
+                    if not os.path.exists(_default_ref):
+                        _asset = os.path.join(COSYVOICE_REPO_DIR, 'asset', 'zero_shot_prompt.wav')
+                        if os.path.exists(_asset):
+                            import shutil as _sh2
+                            _sh2.copyfile(_asset, _default_ref)
+                    # zero-shot 克隆必须「参考音频+文字稿」成对（缺失会合成乱码音节）
+                    _sidecar = os.path.join(_vdir, '中文女.txt')
+                    if not os.path.exists(_sidecar):
+                        with open(_sidecar, 'w', encoding='utf-8') as _sf:
+                            _sf.write('希望你以后能够做的比我还好呦。')
             except Exception:
                 pass
             # 验证模型目录有关键文件
@@ -5188,6 +5191,80 @@ def _ensure_cosyvoice_worker():
     print('[COSYVOICE] worker 脚本缺失或异常（%s），请重新安装/更新到最新版' % worker,
           flush=True)
     return False
+
+
+# 解说参考音文案：中性、无情绪、字正腔圆，适合当 zero-shot 音色样本。
+# 不用官方示例音那句「希望你以后能够做的比我还好呦」——它自带温柔鼓励语气，
+# 克隆出来会把悬疑稿念成讲童话（主人 2026-12-02 实测）。
+_NARRATION_REF_TEXT = ('这是一段用来校准音色的样本。深夜的工地只剩一盏灯，'
+                       '他数了数楼下那两辆车，一辆是警车，另一辆来路不明。')
+
+
+def _make_narration_ref(voices_dir):
+    """准备默认解说参考音「解说男.wav」+ 文字稿；成功返回路径，失败返回 None。
+
+    为什么要这一步：官方示例音「中文女」是温柔女声，拿它念悬疑解说会变成
+    「讲童话」（主人 2026-12-02 实测）。但项目 .gitignore 明文规定「克隆音色
+    绝不入库」，所以不能把音频提交进仓库，只能在**运行时**从本机已有资源取。
+
+    三条来源，按可靠性排序：
+      1. IndexTTS2 已有的解说参考音（`tts2/bin/voice_ref_*.wav`）——本机最可能
+         存在、音色就是用户一直在听的解说嗓音、24kHz 单声道直接可用。最优先。
+      2. edge-tts 云健现场合成——**实测不可依赖**：2026-12-02 微软返回 403
+         （旧客户端被限），且打包 venv 里没装模块。仅作次选。
+      3. 都失败 → 返回 None，调用方回落官方示例音，保证「至少有声音」。
+    """
+    wav = os.path.join(voices_dir, '解说男.wav')
+    txt = os.path.join(voices_dir, '解说男.txt')
+    if os.path.exists(wav) and os.path.getsize(wav) > 20000:
+        return wav
+    os.makedirs(voices_dir, exist_ok=True)
+
+    # --- 来源 1：复制 IndexTTS2 已有解说参考音（最可靠、音色就是用户认可的）---
+    try:
+        import tts2_engines as _t2
+        import glob as _glob
+        import shutil as _sh
+        refs = sorted(_glob.glob(os.path.join(_t2.BIN_DIR, 'voice_ref_*.wav')),
+                      key=os.path.getmtime, reverse=True)
+        for src in refs:
+            if os.path.getsize(src) < 20000:
+                continue
+            _sh.copyfile(src, wav)
+            # 文字稿用中性样本文案；zero-shot 需要「音频+文字稿」成对
+            with open(txt, 'w', encoding='utf-8') as f:
+                f.write('这是一段用来校准音色的样本。')
+            print('[COSYVOICE] 解说参考音取自 IndexTTS2: %s' % os.path.basename(src),
+                  flush=True)
+            return wav
+    except Exception as e:
+        print('[COSYVOICE] 取 IndexTTS2 参考音失败: %s' % str(e)[:120], flush=True)
+
+    # --- 来源 2：edge-tts 云健（实测常因 403 失败，仅作次选）---
+    try:
+        import tts_engines as _te
+        if _te.edge_tts_available():
+            tmp = wav + '.part.mp3'
+            if _te.edge_tts_speak(_NARRATION_REF_TEXT, tmp,
+                                  voice='zh-CN-YunjianNeural', rate='+0%'):
+                import imageio_ffmpeg
+                import subprocess as _sp
+                exe = imageio_ffmpeg.get_ffmpeg_exe()
+                r = _sp.run([exe, '-y', '-loglevel', 'error', '-i', tmp, '-ar', '24000',
+                             '-ac', '1', wav], capture_output=True,
+                            creationflags=_NO_WIN)
+                try:
+                    os.unlink(tmp)
+                except Exception:
+                    pass
+                if r.returncode == 0 and os.path.exists(wav) and os.path.getsize(wav) > 20000:
+                    with open(txt, 'w', encoding='utf-8') as f:
+                        f.write(_NARRATION_REF_TEXT)
+                    print('[COSYVOICE] 解说参考音由 edge-tts 生成', flush=True)
+                    return wav
+    except Exception as e:
+        print('[COSYVOICE] edge-tts 生成参考音失败: %s' % str(e)[:120], flush=True)
+    return None
 
 
 def _patch_cosyvoice_source():
