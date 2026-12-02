@@ -292,13 +292,17 @@ def report_text(m, title=''):
     return '\n'.join(lines)
 
 
-def snap_safe(segments, shots, needs=None, min_dur=MIN_DUR, tol=TOL):
+def snap_safe(segments, shots, needs=None, min_dur=MIN_DUR, tol=TOL, max_move=None):
     """安全吸附：每个端点独立挪到最近的镜头边界，但受三条硬约束夹住。
 
     1. 起点不能早于上一段的终点（不重叠、不重复用画面）；
     2. 每段长度必须 ≥ 该句配音（稿子必须念完——比「切点好看」优先）；
     3. 终点不能晚于下一段的起点（不吃掉下一段）。
     在可行区间里挑离原位置最近的镜头边界；区间里没有边界就不动。
+
+    max_move：端点最多挪多远（秒）。None=不限制（单段默认行为）。一句占多段时
+    必须给个上限——逐段独立吸附会把段拉到很远的镜头边界（实测 12s 段组撑到 22s），
+    片长整体膨胀；限住之后只贴最近边界，贴不上就不动，宁可保持原状。
 
     与逐段 snap 的区别：不是「先挪再检查」，而是**先算可行区间再挑**——
     实测逐段 snap 有 17/31 被「装不下配音」回退，本函数 0 回退。
@@ -322,6 +326,9 @@ def snap_safe(segments, shots, needs=None, min_dur=MIN_DUR, tol=TOL):
 
     def _best(lo, hi, t):
         cand = [c for c in cuts if lo - 1e-6 <= c <= hi + 1e-6]
+        if max_move is not None:
+            # 限距：只考虑离原位 max_move 以内的边界；全都太远就当没有
+            cand = [c for c in cand if abs(c - t) <= float(max_move) + 1e-6]
         if not cand:
             return None
         return min(cand, key=lambda c: abs(c - t))

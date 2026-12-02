@@ -126,3 +126,39 @@ def test_snap_safe_is_noop_without_shots():
     segs = [(1.0, 8.0)]
     new, st = C.snap_safe(segs, [], needs=[8.0])
     assert new == segs and st.get('reason') == 'no_shots'
+
+
+def test_snap_safe_multi_seg_zero_needs_never_shrinks():
+    """一句多段（needs 全 0）：用当前段长兜底，吸附只许延长、绝不缩短。
+
+    这是 v1.4.101 让多段也能吸附的前提——组内每段刚被 _fit_spans_to_voice 拉到
+    「念得完」的长度，吸附若把它压短就等于吃掉配音。
+    """
+    shots = [(100, 105), (105, 109), (109, 112), (112, 118), (118, 121), (121, 126)]
+    segs = [(100.0, 104.0), (110.0, 114.0), (120.0, 124.0)]
+    new, st = C.snap_safe(segs, shots, needs=[0.0, 0.0, 0.0])
+    for (a0, b0), (a1, b1) in zip(segs, new):
+        assert (b1 - a1) >= (b0 - a0) - 1e-6, '多段吸附不得缩短任何段'
+    assert st['starved'] == 0
+
+
+def test_snap_safe_max_move_limits_inflation():
+    """限距：不限制会把段拉到很远的边界（实测 +41.5%），限 2s 后膨胀可控。"""
+    shots = [(0, 5), (5, 10), (10, 15), (15, 20), (20, 25), (25, 30)]
+    segs = [(1.0, 4.0), (11.0, 14.0), (21.0, 24.0)]
+    base = sum(b - a for a, b in segs)
+
+    new_free, _ = C.snap_safe(segs, shots, needs=[0, 0, 0], max_move=None)
+    new_lim, _ = C.snap_safe(segs, shots, needs=[0, 0, 0], max_move=1.0)
+    free_grow = sum(b - a for a, b in new_free) - base
+    lim_grow = sum(b - a for a, b in new_lim) - base
+    assert lim_grow <= free_grow + 1e-6, '限距后膨胀必须不大于不限'
+
+
+def test_snap_safe_max_move_still_reaches_nearby_cuts():
+    """附近的边界仍要被贴上（限距不是禁用）。"""
+    shots = [(0, 5), (5, 10)]
+    segs = [(0.2, 4.6)]
+    new, st = C.snap_safe(segs, shots, needs=[0.0], max_move=2.0)
+    a, b = new[0]
+    assert abs(a - 0.0) < 0.3 or abs(a - 5.0) < 0.3, new

@@ -5553,15 +5553,29 @@ def compose_movie_from_tts(run_dir, progress=None, music_path=None, adjusted_ite
     # 观众看到的就是「一句话没说完画面自己跳了」。这里把切点吸附回镜头边界：
     # 宁可画面多留一点（多出的部分由 _display_factor 在 ±15% 内微收），也不在动作中间切。
     # 同一份计划实测：截断段 31→21、每分钟截断切点 14.35→7.28、零重叠、零装不下。
-    # 一句占多段（_groups）时逐段需长未知，不做吸附——宁可不动，也不猜。
-    if params.get('snapShots', True) and not _groups:
+    # 【v1.4.101 多段也吸附】旧版在 _groups（一句占多段）时整轮跳过——理由是
+    # 「逐段需长未知」。但 _fit_spans_to_voice 刚按组内比例拉伸过，每段当前长度
+    # 已经是「念得完」的长度；而 snap_safe 在 needs 缺省时正是用**当前段长**当
+    # 最小需长（只许延长、不许缩短），所以多段场景直接吸附是安全的：
+    # 组内任何一段都不会被压到念不完，只是把切点挪到镜头边界。
+    if params.get('snapShots', True):
         try:
             import continuity as _CT
             _shots = _CT.load_shots(run_dir)
             if _shots:
-                _needs = [((_vdur_pos.get(_i, 0.0) + _tail) if _vdur_pos else 0.0)
-                          for _i in range(len(segs))]
-                segs, _snap = _CT.snap_safe(segs, _shots, needs=_needs)
+                # 一一对应：按该句配音时长给需长；多段：传 0，由 snap_safe
+                # 用当前段长兜底（保证不缩短，即绝不破坏「念完」红线）。
+                _needs = ([((_vdur_pos.get(_i, 0.0) + _tail))
+                           for _i in range(len(segs))] if _vdur_pos
+                          else [0.0] * len(segs))
+                # 多段时限距 2.0s。实测（run-1-20261201-235229，76 段 567s）：
+                #   不限 → 修 62 段但总长 +41.5%（灾难）
+                #   2.0s → 修 25 段、+4.2%（4.2% 可被 _display_factor ±15% 微收消化）
+                #   1.2s → 修 17 段、+1.5%
+                # 2.0s 是性价比拐点：多修 8 段只多胀 2.7%。单段不限，保持
+                # v1.4.100 已验证行为。
+                _mm = None if _vdur_pos else 2.0
+                segs, _snap = _CT.snap_safe(segs, _shots, needs=_needs, max_move=_mm)
                 if _snap.get('snapped'):
                     _log.info('[DIAG] 切点吸附镜头：%d 段 / 挪动 %.1fs / 仍装不下 %d'
                               '（不硬切优先）'
