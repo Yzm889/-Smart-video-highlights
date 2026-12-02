@@ -5051,6 +5051,12 @@ def cosyvoice_install_async():
                         return
             # 确保modelscope已装（下载模型需要）
             rc, err = _run_pip(pip, ['install', 'modelscope'] + MIRROR, timeout=300, label='modelscope')
+            # 4b. 打 Windows/torch2.5.1 兼容补丁（2026-12-02 实跑发现的 3 个上游 bug；
+            #     不打补丁本机 CosyVoice3 必崩：meta-device 段错误 / torch.load map cuda /
+            #     onnxruntime 强求 CUDA provider）。幂等，重复安装安全。
+            _np = _patch_cosyvoice_source()
+            if _np:
+                TTS_SETUP.update(pct=60, msg='已修复 %d 处 CosyVoice Windows 兼容问题' % _np)
             # 5. 下载模型（ModelScope国内镜像）
             # 检查是否已有模型文件，有则跳过下载
             os.makedirs(os.path.dirname(COSYVOICE3_MODEL_DIR), exist_ok=True)
@@ -5202,6 +5208,65 @@ if __name__ == '__main__':
     main()
 ''')
 
+
+def _patch_cosyvoice_source():
+    """给克隆下来的 CosyVoice 仓库打 Windows/torch2.5.1 兼容补丁（幂等）。
+
+    2026-12-02 实跑 CosyVoice3 踩到 3 个上游 bug，不打补丁则装完必崩：
+      1. llm.py     Qwen2ForCausalLM.from_pretrained 默认 meta-device 加载，
+                    在 Windows+torch2.5.1 上 access violation（段错误）。
+      2. cli/model.py torch.load(map_location=cuda) 直接映射 2GB 权重到显存会崩；
+                    改先落 CPU + mmap，再 .to(device)。
+      3. cli/frontend.py CPU 版 onnxruntime 被要求 CUDAExecutionProvider →
+                    bad allocation；强制 CPU provider。
+    每处都先检测补丁标记，已打过就跳过，重复安装安全。
+    """
+    repo = COSYVOICE_REPO_DIR
+    if not os.path.isdir(repo):
+        return 0
+
+    def _apply(rel, old, new, tag):
+        p = os.path.join(repo, rel)
+        if not os.path.exists(p):
+            return 0
+        try:
+            s = open(p, encoding='utf-8').read()
+        except Exception:
+            return 0
+        if tag in s:                      # 幂等：已打过
+            return 0
+        if old not in s:
+            print('[COSY-PATCH] 跳过（源码结构变化）: %s' % rel, flush=True)
+            return 0
+        try:
+            open(p, 'w', encoding='utf-8').write(s.replace(old, new, 1))
+            print('[COSY-PATCH] 已修补: %s' % rel, flush=True)
+            return 1
+        except Exception:
+            return 0
+
+    n = 0
+    # 1. llm.py：关 meta-device + fp16
+    n += _apply(
+        os.path.join('cosyvoice', 'llm', 'llm.py'),
+        'self.model = Qwen2ForCausalLM.from_pretrained(pretrain_path)',
+        'self.model = Qwen2ForCausalLM.from_pretrained(\n'
+        '            pretrain_path, low_cpu_mem_usage=False, torch_dtype=torch.float16)  # FC-PATCH-v101',
+        'FC-PATCH-v101')
+    # 2. cli/model.py：CPU + mmap 加载权重
+    n += _apply(
+        os.path.join('cosyvoice', 'cli', 'model.py'),
+        'self.llm.load_state_dict(torch.load(llm_model, map_location=self.device, weights_only=True), strict=True)',
+        'self.llm.load_state_dict(torch.load(llm_model, map_location=\'cpu\', weights_only=True, mmap=True), strict=True)  # FC-PATCH-v101',
+        'FC-PATCH-v101')
+    # 3. cli/frontend.py：强制 CPU provider（整行含换行，精确匹配上游格式）
+    n += _apply(
+        os.path.join('cosyvoice', 'cli', 'frontend.py'),
+        'providers=["CUDAExecutionProvider" if torch.cuda.is_available() else\n'
+        '                                                                                "CPUExecutionProvider"])',
+        'providers=["CPUExecutionProvider"])  # FC-PATCH-v101',
+        'FC-PATCH-v101')
+    return n
 
 
 # ---------------------------------------------------------------------------

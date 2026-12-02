@@ -50,15 +50,18 @@ def _load_model(model_dir):
     if _cls3 is not None:
         try:
             print('[worker] 使用 AutoModel（CosyVoice3）', flush=True)
-            return _cls3(model_dir=model_dir), 'v3'
+            # fp16 必传：v3 默认 fp32，整模型约 9GB，12GB 卡上只要 ollama 驻留
+            # 就必然 CUDA OOM（2026-12-02 实测）。fp16 约 2~3GB，音质无损可辨。
+            return _cls3(model_dir=model_dir, fp16=True), 'v3'
         except Exception as _e:
-            print('[worker] AutoModel 加载失败，回退 CosyVoice2：%s' % _e, flush=True)
+            print('[worker] AutoModel 加载失败，回退：%s' % _e, flush=True)
     try:
         from cosyvoice.cli.cosyvoice import CosyVoice3 as _C
         print('[worker] 使用 CosyVoice3 类', flush=True)
-        return _C(model_dir, load_jit=False, load_trt=False, fp16=True), 'v3'
-    except Exception:
-        pass
+        # CosyVoice3.__init__ 没有 load_jit 参数（CosyVoice2 才有）
+        return _C(model_dir, fp16=True), 'v3'
+    except Exception as _e:
+        print('[worker] CosyVoice3 类加载失败，回退 CosyVoice2：%s' % _e, flush=True)
     from cosyvoice.cli.cosyvoice import CosyVoice2
     # fp16：显存砍半（~2GB），留给同机的 Ollama 文字模型（实测它常驻占 9GB+，
     # fp32 会把 CosyVoice 挤到共享内存，每句慢 10 倍以上）；音质损失可忽略。
@@ -81,23 +84,40 @@ def _ref_prompt_text(ref_wav, explicit=None):
     return ''
 
 
-def _synth(model, text, ref_wav, out_path, prompt_text='', ver='v2'):
-    """zero-shot 声音克隆合成，成功返回 True。prompt_text 是参考音频的文字稿。
+def _synth(model, text, ref_wav, out_path, prompt_text='', ver='v2', instruct=''):
+    """声音克隆合成，成功返回 True。
 
-    ver='v3' 时给参考文字稿加官方前缀 `You are a helpful assistant.<|endofprompt|>`：
-    CosyVoice3 用 <|endofprompt|> 分隔「指令/参考文本」与正文，缺了它会把参考稿
-    当成正文继续念（官方 example 与第三方接入文档都是这么写的）。"""
+    两条路（2026-12-02 影视解说情感固化）：
+      · instruct 非空 → inference_instruct2(text, instruct, ref_wav)
+        指令只引导这一句的情感/语气，音色仍来自参考音（音色/情感解耦）。
+        CosyVoice3 的 instruct 必须带 `You are a helpful assistant.<|endofprompt|>`。
+      · instruct 空 → inference_zero_shot(text, prompt_text, ref_wav) 传统克隆。
+        ver='v3' 时参考文字稿同样补官方前缀，缺了会把参考稿当正文念。
+
+    【关键修复】流式合成 yield 多个 chunk，必须全部 torch.cat 拼接再存。
+    旧版只存第一个 chunk，长句被截断（实测 262 字只出 17s）。
+    """
+    import torch
     import torchaudio
     d = os.path.dirname(os.path.abspath(out_path))
     if d:
         os.makedirs(d, exist_ok=True)
-    if ver == 'v3' and prompt_text and '<|endofprompt|>' not in prompt_text:
-        prompt_text = 'You are a helpful assistant.<|endofprompt|>' + prompt_text
-    for i, j in enumerate(model.inference_zero_shot(
-            text, prompt_text or '', ref_wav, zero_shot_spk_id='', stream=False)):
-        torchaudio.save(out_path, j['tts_speech'], model.sample_rate)
-        return os.path.exists(out_path) and os.path.getsize(out_path) > 1000
-    return False
+    if instruct:
+        if '<|endofprompt|>' not in instruct:
+            instruct = ('You are a helpful assistant.' + instruct + '<|endofprompt|>')
+        gen = model.inference_instruct2(text, instruct, ref_wav,
+                                        zero_shot_spk_id='', stream=False)
+    else:
+        if ver == 'v3' and prompt_text and '<|endofprompt|>' not in prompt_text:
+            prompt_text = 'You are a helpful assistant.<|endofprompt|>' + prompt_text
+        gen = model.inference_zero_shot(text, prompt_text or '', ref_wav,
+                                        zero_shot_spk_id='', stream=False)
+    chunks = [j['tts_speech'] for j in gen]
+    if not chunks:
+        return False
+    audio = chunks[0] if len(chunks) == 1 else torch.cat(chunks, dim=-1)
+    torchaudio.save(out_path, audio, model.sample_rate)
+    return os.path.exists(out_path) and os.path.getsize(out_path) > 1000
 
 
 def serve(model_dir):
@@ -123,15 +143,19 @@ def serve(model_dir):
             txt = (req.get('txt') or '').strip()
             out = req.get('out') or ''
             ref = req.get('ref') or ''
+            instruct = (req.get('instruct') or '').strip()
             if not txt or not out or not os.path.exists(ref):
                 print(json.dumps({'ok': False, 'error': 'bad request: txt/out/ref required, ref must exist'}, ensure_ascii=False), flush=True)
                 continue
-            pt = _ref_prompt_text(ref, req.get('prompt_text'))
-            if not pt:
-                print(json.dumps({'ok': False, 'error': '参考音频缺文字稿（zero-shot 必须），请放置 %s' % (os.path.splitext(ref)[0] + '.txt')}, ensure_ascii=False), flush=True)
-                continue
+            pt = ''
+            # zero-shot 才必须参考音文字稿；instruct2 用指令代替 prompt_text，不需要
+            if not instruct:
+                pt = _ref_prompt_text(ref, req.get('prompt_text'))
+                if not pt:
+                    print(json.dumps({'ok': False, 'error': '参考音频缺文字稿（zero-shot 必须），请放置 %s' % (os.path.splitext(ref)[0] + '.txt')}, ensure_ascii=False), flush=True)
+                    continue
             t1 = time.time()
-            ok = _synth(model, txt, ref, out, pt, ver=_ver)
+            ok = _synth(model, txt, ref, out, pt, ver=_ver, instruct=instruct)
             print(json.dumps({'ok': bool(ok), 'out': out, 'sec': round(time.time() - t1, 1)}, ensure_ascii=False), flush=True)
         except Exception as e:
             print(json.dumps({'ok': False, 'error': str(e)[:300], 'traceback': traceback.format_exc()[-300:]}, ensure_ascii=False), flush=True)

@@ -1478,6 +1478,17 @@ class Handler(BaseHTTPRequestHandler):
                         cur['interval_silence'] = int(float(inc['interval_silence']))
                     except (TypeError, ValueError):
                         pass
+                # v1.4.101 CosyVoice3 影视解说：情感模式 + 归一化字速档
+                cmode = str(inc.get('cosy_mode') or '').strip().lower()
+                if cmode in ('plain', 'story'):
+                    cur['cosy_mode'] = cmode
+                if inc.get('cosy_rate') is not None:
+                    try:
+                        _cr = float(inc['cosy_rate'])
+                        if 4.0 <= _cr <= 6.0:
+                            cur['cosy_rate'] = _cr
+                    except (TypeError, ValueError):
+                        pass
                 cfg['tts_local'] = cur
             if isinstance(data.get('video'), dict):
                 # 编码策略：auto(默认·GPU可用则用) / cpu / gpu

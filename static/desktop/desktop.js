@@ -3066,7 +3066,9 @@ $('settingsSave').addEventListener('click', async () => {
     instruct: (($('setTtsInstruct') || {}).value || '').trim(),
     emotion: _emoEl ? (_emoEl.value || 'auto') : 'auto',
     emotion_alpha: _eaEl ? (+_eaEl.value || 0.6) : 0.6,
-    interval_silence: _gapEl ? (Math.round(+_gapEl.value) || 0) : 200
+    interval_silence: _gapEl ? (Math.round(+_gapEl.value) || 0) : 200,
+    cosy_mode: ($('setCosyMode') || {}).value || 'plain',
+    cosy_rate: +($('setCosyRate') || {}).value || 5.0
   }};
   ['VisBase', 'VisModel'].forEach(f => {
     const el = $('set' + f);
@@ -3953,6 +3955,9 @@ async function fillTtsSettings(){
     $('setCosyVoice').innerHTML = ((cv && cv.voices) || []).map(x =>
       '<option value="' + _esc(x.name) + '">' + _esc(x.name) + (x.custom ? '（克隆）' : '') + '</option>').join('');
     $('setCosyVoice').value = cfg.cosy_voice || '中文女';
+    const _cm = $('setCosyMode'), _cr = $('setCosyRate');
+    if(_cm) _cm.value = cfg.cosy_mode || 'plain';
+    if(_cr) _cr.value = String(cfg.cosy_rate || 5.0);
     $('ttsTestHint').textContent = v.label || '';
     $('ttsStateHint').textContent = _ttsStateHint(v, cfg).join('   ');
     renderTtsInstalls(v);

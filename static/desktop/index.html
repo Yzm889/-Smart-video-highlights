@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <title>一帧成片</title>
-<link rel="stylesheet" href="desktop.css?v=98">
+<link rel="stylesheet" href="desktop.css?v=99">
 </head>
 <body>
 <!-- SVG 图标库（线性 · currentColor 跟随变色） -->
@@ -606,6 +606,19 @@
             <select id="setTtsVoice"></select>
             <label>CosyVoice 音色（含克隆音色）</label>
             <select id="setCosyVoice"></select>
+            <label>CosyVoice3 解说情感</label>
+            <select id="setCosyMode">
+              <option value="plain">平淡叙述（推荐）：全片一个基调，像真人陈述一件事</option>
+              <option value="story">剧情情感：按剧情段落换情绪，节奏始终统一</option>
+            </select>
+            <div class="hint">仅 CosyVoice3 生效。情感单位是剧情段不是句子——不会出现一句一变。节奏全片统一，只变情绪色彩。</div>
+            <label>CosyVoice3 语速（字/秒）</label>
+            <select id="setCosyRate">
+              <option value="4.5">4.5（偏慢，资料感）</option>
+              <option value="5.0" selected>5.0（推荐，真人影视解说）</option>
+              <option value="5.5">5.5（偏快，节奏紧凑）</option>
+            </select>
+            <div class="hint">全片逐句归一化到该字速，避免忽快忽慢。只对 CosyVoice3 生效。</div>
             <label>语速</label>
             <input type="text" id="setTtsRate" placeholder="+0%">
           </details>
@@ -882,6 +895,6 @@
   </div>
 </div>
 
-<script src="desktop.js?v=98"></script>
+<script src="desktop.js?v=99"></script>
 </body>
 </html>

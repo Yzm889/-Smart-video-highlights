@@ -125,6 +125,18 @@ def tts_local_cfg():
     except (TypeError, ValueError):
         iv = 200
     iv = max(0, min(1000, iv))
+    # v1.4.101 CosyVoice3 影视解说情感：
+    #   cosy_mode  ∈ plain（平淡·全片一个讲述基调，默认）| story（剧情块·每段一情绪）
+    #   cosy_rate  = 归一化目标字速（字/秒），5.0 推荐，可选 4.0~6.0
+    # 两者都是 CosyVoice 专用，不影响其他引擎。
+    cmode = str(c.get('cosy_mode') or 'plain').lower()
+    if cmode not in ('plain', 'story'):
+        cmode = 'plain'
+    try:
+        crate_rate = float(c.get('cosy_rate', 5.0))
+    except (TypeError, ValueError):
+        crate_rate = 5.0
+    crate_rate = min(6.0, max(4.0, crate_rate))
     return {'engine': str(c.get('engine') or 'auto').lower(),
             'voice': str(c.get('voice') or 'zh-CN-XiaoxiaoNeural').strip(),
             'rate': rate or '+0%',
@@ -132,7 +144,9 @@ def tts_local_cfg():
             'instruct': str(c.get('instruct') or '').strip(),
             'emotion': emo,
             'emotion_alpha': ea,
-            'interval_silence': iv}
+            'interval_silence': iv,
+            'cosy_mode': cmode,
+            'cosy_rate': crate_rate}
 
 # ---------------------------------------------------------------------------
 # 🎬 电影解说引擎：分段→ASR台词→解说稿→时间轴→配音→混音→字幕
@@ -563,8 +577,11 @@ def _cosy_serve_start():
     return False
 
 
-def _cosy_serve_synth(txt, out_path, ref_wav, prompt_text='', timeout=300):
-    """经常驻 worker 合成一句。成功 True；失败时进程已清理，下次调用自动重启。"""
+def _cosy_serve_synth(txt, out_path, ref_wav, prompt_text='', timeout=300, instruct=''):
+    """经常驻 worker 合成一句。成功 True；失败时进程已清理，下次调用自动重启。
+
+    instruct 非空时走 CosyVoice3 的 instruct2（情感/语气指令），音色仍来自 ref_wav。
+    """
     with _COSY_SERVE['lock']:
         if _COSY_SERVE['proc'] is None and not _cosy_serve_start():
             return False
@@ -576,7 +593,8 @@ def _cosy_serve_synth(txt, out_path, ref_wav, prompt_text='', timeout=300):
             # 同 v1.4.19 的教训：子进程 stdin 在中文系统上是 GBK，裸 UTF-8 会变
             # 乱码，一律 ASCII 转义（\uXXXX）由 json.loads 还原
             proc.stdin.write(json.dumps({'txt': txt, 'out': out_path, 'ref': ref_wav,
-                                         'prompt_text': prompt_text or ''}) + '\n')
+                                         'prompt_text': prompt_text or '',
+                                         'instruct': instruct or ''}) + '\n')
             proc.stdin.flush()
         except Exception:
             _COSY_SERVE.update(proc=None, q=None)
@@ -674,15 +692,90 @@ def _cosyvoice_prompt_text(ref_wav):
         return ''
 
 
-def cosyvoice_speak(text, out_path, progress=None):
-    """用 CosyVoice2-0.5B 合成语音。成功返回 True。
+# ---------------------------------------------------------------------------
+# CosyVoice3 影视解说情感（v1.4.101）
+# 核心认知（主人 2026-12-02 反复试听后定）：真人解说陈述一件事就是一个基调，
+# 十句里出现两三种情绪是"表演"不是"讲述"，听着难受。故情感单位是"剧情块"，
+# 不是句子。plain 模式全片一个基调；story 模式按剧情段的情绪词换基调，
+# 但"节奏"（语速）永远全片统一——只变情绪色彩，不变快慢。
+# ---------------------------------------------------------------------------
+_COSY_PLAIN_INSTRUCT = (
+    '用自然、平实的语气讲述这件事，像跟朋友聊一件事一样，'
+    '不要刻意表演，不要抑扬顿挫。')
+# 剧情块情绪 → 情感色彩指令。刻意不含"语速/快慢"字样：
+# 节奏统一由 cosy_rate 的 atempo 归一化保证，指令只管情绪（避免 v5 的节奏漂移）。
+_COSY_EMO_INSTRUCT = {
+    '紧张': '压抑、紧张的语气，像压着嗓子说一件正在发生的危险的事。',
+    '惊险': '压抑、紧张的语气，像压着嗓子说一件正在发生的危险的事。',
+    '冷硬': '冷硬、干脆的语气，事态已定，不带波澜。',
+    '严肃': '严肃、字字有分量的语气。',
+    '恐惧': '低沉、隐忍的语气，带着后怕和压抑。',
+    '隐忍': '低沉、隐忍的语气，带着后怕和压抑。',
+    '悲伤': '悲伤、释然的语气，声音沉下来，有落点。',
+    '温柔': '温柔、放轻的语气。',
+    '激动': '激动、上扬的语气。',
+}
+
+
+def cosy_emotion_instruct(mode, emo_name=''):
+    """按情感模式返回这一剧情块的 instruct（CosyVoice3 instruct2 用）。
+
+    mode='plain' → 全片统一平实基调（无论 emo_name）。
+    mode='story' → 用剧情块情绪词映射到情感色彩指令；未知/空情绪回落平实基调。
+    返回的指令不带语速字样，节奏统一交给 cosy_normalize_rate。
+    """
+    if mode == 'story' and emo_name:
+        hit = _COSY_EMO_INSTRUCT.get(str(emo_name).strip())
+        if hit:
+            return hit
+    return _COSY_PLAIN_INSTRUCT
+
+
+def cosy_normalize_rate(path, target_rate, text=''):
+    """把合成好的单句音频按"字/秒"归一化到 target_rate（ffmpeg atempo 保音高）。
+
+    真人解说的节奏单位是"全片"不是"句子"：模型逐句合成天然有语速波动，
+    必须事后拉齐。新字速 = 原字速 × factor，故 factor = target / 原字速。
+    target<=0 或文本太短时跳过。失败不影响原文件。
+    """
+    try:
+        target = float(target_rate)
+    except (TypeError, ValueError):
+        return path
+    if target <= 0 or not path or not os.path.exists(path):
+        return path
+    # 数有效字（去标点空白），与验证脚本口径一致
+    n = len(re.sub(r'[^\w\u4e00-\u9fff]', '', text or ''))
+    if n < 4:
+        return path
+    try:
+        import soundfile as _sf
+        info = _sf.info(path)
+        dur = info.duration
+    except Exception:
+        return path
+    if dur <= 0:
+        return path
+    factor = target / (n / dur)   # target_rate / 实际字速
+    if abs(factor - 1.0) < 0.02:
+        return path
+    return _apply_speed(path, factor)
+
+
+def cosyvoice_speak(text, out_path, progress=None, instruct=''):
+    """用 CosyVoice3/2 合成语音。成功返回 True。
     优先常驻 worker（模型只加载一次），失败回退 venv 单发子进程，再回退主进程内推理。
-    不支持{{情绪}}标记，会自动剥离。"""
+
+    【v1.4.101 情感接线】instruct 非空 → 走 CosyVoice3 inference_instruct2，
+    只引导这一句的情感/语气，音色仍来自固定参考音（音色/情感解耦）。
+    传统 zero-shot（instruct 空）仍需参考音文字稿；instruct2 用指令替代，不需要。
+    TTS 标记（{情绪}/{停顿}）由调用方 _tts2_clean 剥掉后传入。"""
     if not (text or '').strip():
         return False
     clean_text = _strip_tts_markup(text)
     if not clean_text.strip():
         return False
+    instruct = (instruct or '').strip()
 
     # 方式1：常驻 worker（推荐；首句付 ~30s 模型加载，之后句句秒级）
     venv_py = _cosyvoice_venv_python()
@@ -692,19 +785,22 @@ def cosyvoice_speak(text, out_path, progress=None):
             _COSYVOICE['error'] = '参考音频不存在，请重新安装CosyVoice'
             print('[COSYVOICE] no ref audio')
             return False
-        # zero-shot 必须带参考音文字稿：缺了会合成乱码音节（实测），宁可不合成
-        _ref_txt = _cosyvoice_prompt_text(_ref_wav)
-        if not _ref_txt:
-            _COSYVOICE['error'] = '参考音频缺文字稿（且自动转写失败），已跳过 CosyVoice'
-            print('[COSYVOICE] no prompt text for', _ref_wav)
-            return False
+        # zero-shot 必须带参考音文字稿：缺了会合成乱码音节（实测），宁可不合成；
+        # instruct2 不需要（用 instruct 替代 prompt_text）。
+        _ref_txt = ''
+        if not instruct:
+            _ref_txt = _cosyvoice_prompt_text(_ref_wav)
+            if not _ref_txt:
+                _COSYVOICE['error'] = '参考音频缺文字稿（且自动转写失败），已跳过 CosyVoice'
+                print('[COSYVOICE] no prompt text for', _ref_wav)
+                return False
         d = os.path.dirname(os.path.abspath(out_path))
         if d:
             os.makedirs(d, exist_ok=True)
         # worker 进程的 cwd 是 CosyVoice 仓库目录，相对路径会写错位置
         # （run_dir 等常以 webui_output/... 相对形式传入），必须先转绝对路径
         _abs_out = os.path.abspath(out_path)
-        if _cosy_serve_synth(clean_text, _abs_out, _ref_wav, _ref_txt):
+        if _cosy_serve_synth(clean_text, _abs_out, _ref_wav, _ref_txt, instruct=instruct):
             return True
         print('[COSYVOICE] 常驻 worker 不可用，回退单发模式：', _COSYVOICE['error'][:120], flush=True)
         # 方式1b：单发子进程兜底（每句付 ~100s 模型加载，慢但独立可用）
@@ -1260,8 +1356,19 @@ def local_tts_speak(text, out_path):
             if not cosyvoice_available():
                 continue
             wv = stem + '_cosyvoice.wav'
+            # 【v1.4.101 情感】plain=全片统一平实基调；story=读本句 {情绪:XX}
+            # 标记映射成情感色彩指令（标记由上游按剧情块打，同段情绪一致，不会逐句跳）。
+            _cmode = cfg.get('cosy_mode', 'plain')
+            _emo = ''
+            if _cmode == 'story':
+                _m = re.search(r'\{情绪[:：]([^}]*)\}', text or '')
+                _emo = _m.group(1).strip() if _m else ''
+            _instruct = cosy_emotion_instruct(_cmode, _emo)
             clean_text = _strip_tts_markup(text)
-            if cosyvoice_speak(clean_text, wv):
+            if cosyvoice_speak(clean_text, wv, instruct=_instruct):
+                # 节奏统一：无论哪种情感模式，都把这句的语速归一化到 cosy_rate。
+                # 只变情绪色彩、不变快慢——这是"听着舒服"的关键（主人 2026-12-02 定）。
+                cosy_normalize_rate(wv, cfg.get('cosy_rate', 5.0), clean_text)
                 return _ok('cosyvoice', wv)
             _tts_note_fail('cosyvoice')
         elif eng == 'chattts':
