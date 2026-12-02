@@ -24,7 +24,8 @@ a = Analysis(
     # （旧 cosyvoice/chattts worker 就是漏在这里，成品里一直静默失效）。
     datas=[('static', 'static'),
            ('qwen3tts_worker.py', '.'),
-           ('indextts2_worker.py', '.')] + _whisper_datas,
+           ('indextts2_worker.py', '.'),
+           ('cosyvoice_worker.py', '.')] + _whisper_datas,
     hiddenimports=[
         # 重依赖的次级导入，模块图常跟不全（缺一个运行时就是 err/弹窗）
         'faster_whisper',

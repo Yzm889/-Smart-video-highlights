@@ -72,3 +72,39 @@ def test_patch_missing_repo(monkeypatch):
     """仓库不存在时安全返回 0。"""
     monkeypatch.setattr(S, 'COSYVOICE_REPO_DIR', os.path.join(ROOT, '__no_such_repo__'))
     assert S._patch_cosyvoice_source() == 0
+
+
+def test_ensure_worker_does_not_write_stale_script(monkeypatch):
+    """worker 缺失时必须报缺失，绝不能静默写一份过时脚本。
+
+    旧版会写 34 行脚本（无 serve/instruct2/chunk 拼接），装出来的环境逐句
+    重载 9GB 模型且长句被截断，用户完全看不出原因。
+    """
+    tmp = tempfile.mkdtemp(prefix='cosy_worker_test_')
+    try:
+        monkeypatch.setattr(S, 'HERE', tmp)
+        ok = S._ensure_cosyvoice_worker()
+        assert ok is False, '缺失时应返回 False'
+        assert not os.path.exists(os.path.join(tmp, 'cosyvoice_worker.py')), (
+            '不得凭空写出一份过时 worker')
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_ensure_worker_accepts_real_file(monkeypatch):
+    """真实 worker（>2000 字节）存在时返回 True。"""
+    tmp = tempfile.mkdtemp(prefix='cosy_worker_test_')
+    try:
+        src = os.path.join(ROOT, 'cosyvoice_worker.py')
+        shutil.copyfile(src, os.path.join(tmp, 'cosyvoice_worker.py'))
+        monkeypatch.setattr(S, 'HERE', tmp)
+        assert S._ensure_cosyvoice_worker() is True
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_spec_packages_cosyvoice_worker():
+    """spec 必须把 cosyvoice_worker.py 打进包（否则打包版 /api 装完也没脚本）。"""
+    spec = open(os.path.join(ROOT, 'FrameCut.spec'), encoding='utf-8').read()
+    assert "'cosyvoice_worker.py'" in spec, 'spec datas 漏了 cosyvoice_worker.py'
+    assert 'cosyvoice_worker.py' in spec

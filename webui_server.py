@@ -5107,9 +5107,13 @@ snapshot_download("FunAudioLLM/Fun-CosyVoice3-0.5B-2512", local_dir=r"%s")
                     _stop_dl.set()
                     try: os.unlink(dl_script)
                     except Exception: pass
-            # 6. 创建worker脚本
-            TTS_SETUP.update(pct=95, msg='配置推理脚本…')
-            _ensure_cosyvoice_worker()
+            # 6. 校验 worker 脚本（权威实现在仓库里，打包随 _internal 分发）
+            TTS_SETUP.update(pct=95, msg='校验推理脚本…')
+            if not _ensure_cosyvoice_worker():
+                TTS_SETUP.update(ok=False, pct=95,
+                                 msg='❌ 推理脚本缺失，安装不完整，请更新到最新版本后重试',
+                                 running=False)
+                return
             # 参考音频（zero-shot 克隆的音色来源）：官方仓库自带示例人声，落成默认「中文女」。
             # 安装链原本没人负责这一步——装完一开口就报「参考音频不存在，请重新安装」，
             # 而重装并不会补上它（2026-11-06 实测缺口）。
@@ -5167,46 +5171,23 @@ snapshot_download("FunAudioLLM/Fun-CosyVoice3-0.5B-2512", local_dir=r"%s")
 
 
 def _ensure_cosyvoice_worker():
-    """确保 cosyvoice_worker.py 存在（venv子进程推理脚本）。"""
+    """确保 cosyvoice_worker.py 可用（venv 子进程推理脚本）。
+
+    【2026-12-02 修】旧版在文件缺失时**写死一份 34 行过时脚本**：没有 serve
+    常驻模式、没有 instruct2 情感、没有 chunk 拼接（长句只出第一段）。一旦触发
+    （全新安装/误删），装出来的 CosyVoice 会逐句重载 9GB 模型且截断配音，且
+    用户完全看不出原因。
+
+    现在 worker 是仓库里唯一的权威实现，已加进 FrameCut.spec 的 datas（打包后
+    落在 _internal/cosyvoice_worker.py）。这里只做「确认存在」：缺失就明确报错，
+    绝不再凭记忆写一份可能过期的脚本。
+    """
     worker = os.path.join(HERE, 'cosyvoice_worker.py')
-    if os.path.exists(worker):
-        return
-    with open(worker, 'w', encoding='utf-8') as f:
-        f.write('''# -*- coding: utf-8 -*-
-import sys, os
-# CosyVoice 需要 third_party/Matcha-TTS 在 path 中
-repo_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'CosyVoice')
-matcha = os.path.join(repo_dir, 'third_party', 'Matcha-TTS')
-if os.path.isdir(matcha):
-    sys.path.insert(0, matcha)
-if os.path.isdir(repo_dir):
-    sys.path.insert(0, repo_dir)
-
-def main():
-    if len(sys.argv) < 5:
-        print('Usage: cosyvoice_worker.py <txt_file> <out_wav> <model_dir> <voice>')
-        sys.exit(1)
-    txt_file, out_path, model_dir, voice = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-    with open(txt_file, encoding='utf-8') as f:
-        text = f.read().strip()
-    if not text:
-        print('empty text')
-        sys.exit(1)
-    from cosyvoice.cli.cosyvoice import CosyVoice2
-    import torchaudio
-    model = CosyVoice2(model_dir, load_jit=False, load_trt=False, fp16=False)
-    for i, j in enumerate(model.inference_sft(text, voice, stream=False)):
-        torchaudio.save(out_path, j['tts_speech'], model.sample_rate)
-        break
-    if os.path.exists(out_path) and os.path.getsize(out_path) > 1000:
-        print('OK')
-    else:
-        print('FAIL: output too small')
-        sys.exit(1)
-
-if __name__ == '__main__':
-    main()
-''')
+    if os.path.exists(worker) and os.path.getsize(worker) > 2000:
+        return True
+    print('[COSYVOICE] worker 脚本缺失或异常（%s），请重新安装/更新到最新版' % worker,
+          flush=True)
+    return False
 
 
 def _patch_cosyvoice_source():
