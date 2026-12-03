@@ -320,6 +320,26 @@ def _generate_all_tts(narr, run_dir, progress=None, skip_idx=None):
               and (narr[i] or '').strip()
               and not _MN.is_white_line(narr[i])]
     if failed:
+        # 【v1.4.106 快速失败】第一轮一段都没成功、且失败段已 ≥3 —— 这是**环境级故障**
+        # （引擎全挂：缺参考音 / venv 坏了 / 没网络也没本地模型），不是「网络抖动」。
+        # 重试只会把同一批失败再跑一遍：实测 30 段全失败时，重试白烧 96 秒，用户看到的
+        # 是「进度条一路走到 100% 再报错」，完全不知道第一段就已经废了。
+        # 这里直接跳过重试，并把**首个真实原因**带出去（旧文案只说「检查TTS引擎配置或网络」）。
+        if not results and len(failed) >= 3:
+            _first_err = '引擎全部失败'
+            for _e in _tts_diag:
+                if not _e.get('ok'):
+                    _first_err = (_e.get('error') or _e.get('reason') or _first_err)
+                    _first_err = '%s（%s）' % (_first_err, _e.get('engine') or '?')
+                    break
+            _log.info('[DIAG] TTS 首轮 %d 段全失败，跳过重试直接终止：%s'
+                      % (len(failed), str(_first_err)[:200]))
+            # 详细原因写进 progress，由上层原样带给用户（上层会优先用它，不覆盖）
+            if progress:
+                progress['error'] = '配音引擎全部不可用：%s' % str(_first_err)[:200]
+                progress['pct'] = 100
+                progress['phase'] = '❌ 配音引擎不可用'
+            return results
         _log.info('[DIAG] TTS重试 %d 个失败段落' % len(failed))
         _time.sleep(1.0)  # 等熔断恢复
         for i in failed:

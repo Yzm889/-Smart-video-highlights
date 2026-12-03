@@ -47,6 +47,31 @@ class _StdoutGuard:
 _sys.stdout = _StdoutGuard(_sys.stdout)
 
 
+def _find_default_spk(repo_dir):
+    """找默认参考音 examples/voice_01.wav，找不到就在兄弟版本目录里找。
+
+    【2026-12-03 修】IndexTTS-2.5 的仓库**不带 examples/voice_01.wav**（实测
+    `%LOCALAPPDATA%\\FrameCut\\tts2\\indextts25\\repo\\examples\\` 里只有
+    batch/cases.jsonl），而 2.0 的仓库有。代码却硬编码只认当前 repo 的那一个，
+    于是装 2.5 的用户每次合成都会失败在「No such file or directory:
+    ...indextts25\\repo\\examples\\voice_01.wav」——表现为「配音全失败但进度条照走」。
+    这里跨版本兜底：本 repo → 同级的 indextts*/repo/examples/voice_01.wav。
+    """
+    cand = os.path.join(repo_dir, 'examples', 'voice_01.wav')
+    if os.path.isfile(cand):
+        return cand
+    # repo_dir 形如 .../tts2/<engine>/repo，往上一级就是 .../tts2
+    try:
+        base = os.path.dirname(os.path.dirname(os.path.abspath(repo_dir)))
+        for name in sorted(os.listdir(base)):
+            p = os.path.join(base, name, 'repo', 'examples', 'voice_01.wav')
+            if os.path.isfile(p):
+                return p
+    except Exception:
+        pass
+    return None
+
+
 def main():
     if len(sys.argv) < 3:
         print(json.dumps({'event': 'error',
@@ -88,9 +113,16 @@ def main():
         print(json.dumps({'event': 'error', 'error': str(e)[:500]}), flush=True)
         return 1
 
-    default_spk = os.path.join(repo_dir, 'examples', 'voice_01.wav')
-    print(json.dumps({'event': 'ready', 'load_sec': round(time.time() - t0, 1)}),
-          flush=True)
+    default_spk = _find_default_spk(repo_dir)
+    if default_spk:
+        print(json.dumps({'event': 'ready', 'load_sec': round(time.time() - t0, 1),
+                          'spk': os.path.basename(default_spk)}), flush=True)
+    else:
+        # 没有示例音不代表不能跑：调用方传了 spk 就能合成。只是「不传 spk」的请求会失败，
+        # 这里提前把原因说清楚，别让上层只看到一句「合成失败」。
+        print(json.dumps({'event': 'ready', 'load_sec': round(time.time() - t0, 1),
+                          'spk': '', 'warn': '示例音缺失，需显式指定参考音'}),
+              flush=True)
 
     for line in sys.stdin:
         line = line.strip()

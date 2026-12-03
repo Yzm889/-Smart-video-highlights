@@ -5826,7 +5826,11 @@ def narrate_movie(movie_name, plot, video_path, params, run_dir, progress=None, 
         if progress:
             progress['pct'] = 100
             if not tts_results:
-                progress['error'] = '配音生成失败（所有段落TTS均未成功），请检查TTS引擎配置或网络后重试'
+                # 下层（tts_orchestration）若已给出**具体**原因（哪个引擎、什么错），
+                # 原样保留——旧实现一律覆盖成「请检查TTS引擎配置或网络」，
+                # 用户排障时看不到真因（实测 30 段全废时只看到这句空话，2026-12-03）。
+                progress['error'] = (progress.get('error')
+                                     or '配音生成失败（所有段落TTS均未成功），请检查TTS引擎配置或网络后重试')
                 progress['phase'] = '❌ 配音生成失败'
             else:
                 progress['phase'] = '配音已生成（%d/%d段），请确认后合成' % (len(tts_results), len([n for n in narr if n.strip()]))
