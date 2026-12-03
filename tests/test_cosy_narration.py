@@ -30,7 +30,6 @@ def test_cosy_cfg_defaults():
 
 
 def test_cosy_cfg_whitelist(monkeypatch):
-    import json
     good = {'tts_local': {'cosy_mode': 'story', 'cosy_rate': 5.5}}
     monkeypatch.setattr(T, 'load_ai_config', lambda: good)
     c = T.tts_local_cfg()
@@ -81,7 +80,6 @@ def test_instruct_has_no_rate_words():
 
 def test_worker_synth_uses_instruct2(monkeypatch):
     """instruct 非空时必须走 inference_instruct2，且 chunk 全拼接。"""
-    import types
     import cosyvoice_worker as W
 
     calls = []
@@ -188,7 +186,6 @@ def test_frontend_wires_cosy_controls():
 
 def test_default_ref_prefers_narration_voice(monkeypatch, tmp_path):
     """有解说男时，旧配置「中文女」必须自动切到解说男。"""
-    import shutil
     vdir = tmp_path / 'models' / 'cosyvoice' / 'voices'
     vdir.mkdir(parents=True)
     (vdir / '解说男.wav').write_bytes(b'x' * 30000)

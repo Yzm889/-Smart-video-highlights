@@ -64,3 +64,18 @@ dist_v*/
 build_v*/
 _t81/
 pytest-of-19891/
+
+# ---- 本地临时产物 / 验证残留（2026-12-03：根目录曾堆 60+ 个 pip 空目录，
+#      git status 每次报一屏 Permission denied，这里一次性收口）----
+pip-*/
+tmp*/
+.pytest_run/
+.pytest_scratch/
+.pytest_tmp/
+.pyt_bt/
+edgetest_*/
+fcv_*/
+fc_probe_*/
+narref*/
+.dsh_tools/
+debug.log
