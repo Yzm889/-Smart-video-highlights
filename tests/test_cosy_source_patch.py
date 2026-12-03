@@ -108,3 +108,35 @@ def test_spec_packages_cosyvoice_worker():
     spec = open(os.path.join(ROOT, 'FrameCut.spec'), encoding='utf-8').read()
     assert "'cosyvoice_worker.py'" in spec, 'spec datas 漏了 cosyvoice_worker.py'
     assert 'cosyvoice_worker.py' in spec
+
+
+def test_worker_injects_cosyvoice_stubs():
+    """worker 必须在 import cosyvoice 前注入桩目录，否则启动即崩。
+
+    2026-12-03 主人实测：选 CosyVoice3 点试听，命令行闪几下就没了、永远「合成中」。
+    根因是 CosyVoice frontend.py 无条件 import whisper/pyworld/pyarrow，而 venv 里
+    没装 → worker 一启动就 ModuleNotFoundError。测试时靠 PYTHONPATH 注入桩才跑通，
+    产品启动没注入。现在 worker 自己注入随包分发的 cosyvoice_stub。
+    """
+    src = open(os.path.join(ROOT, 'cosyvoice_worker.py'), encoding='utf-8').read()
+    assert 'cosyvoice_stub' in src, 'worker 必须注入桩目录'
+    assert "sys.path.insert(0, _stub_dir)" in src, '必须在 import cosyvoice 前插入路径'
+    # 桩文件必须真实存在（whisper 是目录包，pyarrow 也是目录）
+    for rel in ('cosyvoice_stub/whisper/__init__.py',
+                'cosyvoice_stub/whisper/tokenizer/__init__.py',
+                'cosyvoice_stub/pyarrow/__init__.py',
+                'cosyvoice_stub/pyarrow/parquet.py',
+                'cosyvoice_stub/pyworld.py'):
+        assert os.path.exists(os.path.join(ROOT, rel)), '缺桩文件: %s' % rel
+
+
+def test_spec_packages_cosyvoice_stub():
+    spec = open(os.path.join(ROOT, 'FrameCut.spec'), encoding='utf-8').read()
+    assert "('cosyvoice_stub', 'cosyvoice_stub')" in spec, 'spec 必须打包桩目录'
+
+
+def test_worker_captures_stderr():
+    """stderr 不再丢 DEVNULL——崩溃时要有 traceback 可查（闪窗问题可诊断）。"""
+    src = open(os.path.join(ROOT, 'tts_engines.py'), encoding='utf-8').read()
+    assert 'stderr=subprocess.STDOUT' in src, 'worker stderr 必须被捕获'
+    assert "'tail': []" in src, '需要 stderr 环形缓冲'

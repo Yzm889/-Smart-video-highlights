@@ -514,13 +514,18 @@ def _first_available_engine(order):
 # ---- CosyVoice 常驻 worker（模型加载一次、句句复用）----
 # 逐句起新进程要每次重载 9GB 模型（实测 ~100s/句，一条 30 句解说 TTS 要近一小时）；
 # 常驻后仅首句付加载成本，之后每句秒级。进程挂掉由下一次调用自动重启。
-_COSY_SERVE = {'proc': None, 'q': None, 'lock': threading.Lock()}
+_COSY_SERVE = {'proc': None, 'q': None, 'lock': threading.Lock(), 'tail': []}
 
 
 def _cosy_serve_reader(proc, q):
     """后台线程：把 worker 的 stdout 行解析成 JSON 推进队列；进程结束推 _eos 哨兵。
     worker 加载/推理时 modelscope 等库会往 stdout 打进度噪音（非 JSON），静默跳过——
-    协议应答（ready 事件、每请求一行 JSON）都是合法 JSON，不受影响。"""
+    协议应答（ready 事件、每请求一行 JSON）都是合法 JSON，不受影响。
+
+    【v1.4.102】非 JSON 行不再全丢：保留最近 12 行到 _COSY_SERVE['tail']，
+    worker 崩溃时（stderr 已 merge 进来）能拿到真实 traceback 而不是「闪一下没影」。
+    """
+    tail = []
     try:
         for line in proc.stdout:
             line = line.strip()
@@ -528,11 +533,14 @@ def _cosy_serve_reader(proc, q):
                 continue
             try:
                 msg = json.loads(line)
+                q.put(msg)
             except Exception:
-                continue
-            q.put(msg)
+                tail.append(line[:200])
+                del tail[:-12]
+                _COSY_SERVE['tail'] = list(tail)
     except Exception:
         pass
+    _COSY_SERVE['tail'] = list(tail)
     q.put({'_eos': True})
 
 
@@ -546,7 +554,11 @@ def _cosy_serve_start():
     try:
         proc = subprocess.Popen(
             [venv_py, worker, 'serve', COSYVOICE_MODEL_DIR],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            # 【v1.4.102】stderr 以前丢进 DEVNULL，worker 一崩就「闪一下没影、
+            # 试听永远合成中」且查不到原因（实测 whisper 缺失就是这么被吞的）。
+            # 现在合并进 stdout，由 _cosy_serve_reader 一起读进队列。
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             cwd=COSYVOICE_REPO_DIR if os.path.isdir(COSYVOICE_REPO_DIR) else HERE,
             text=True, encoding='utf-8', errors='replace', bufsize=1,
             creationflags=_NO_WIN)
@@ -568,7 +580,12 @@ def _cosy_serve_start():
             print('[COSYVOICE] 常驻 worker 就绪（加载 %.0fs）' % (msg.get('load_sec') or 0), flush=True)
             return True
         if msg.get('_eos') or msg.get('ok') is False:
-            _COSYVOICE['error'] = str(msg.get('error') or 'worker 启动失败')[:300]
+            _err = str(msg.get('error') or 'worker 启动失败')[:300]
+            # worker 崩在 import 阶段时 JSON error 可能为空，附上捕获到的 stderr 尾巴
+            _tail = ' | '.join(_COSY_SERVE.get('tail') or [])[-300:]
+            if _tail:
+                _err += '｜' + _tail
+            _COSYVOICE['error'] = _err[:400]
             break
     try:
         proc.kill()

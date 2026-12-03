@@ -25,7 +25,8 @@ a = Analysis(
     datas=[('static', 'static'),
            ('qwen3tts_worker.py', '.'),
            ('indextts2_worker.py', '.'),
-           ('cosyvoice_worker.py', '.')] + _whisper_datas,
+           ('cosyvoice_worker.py', '.'),
+           ('cosyvoice_stub', 'cosyvoice_stub')] + _whisper_datas,
     hiddenimports=[
         # 重依赖的次级导入，模块图常跟不全（缺一个运行时就是 err/弹窗）
         'faster_whisper',

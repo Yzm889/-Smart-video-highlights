@@ -19,12 +19,24 @@ import sys
 import time
 import traceback
 
-repo_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'CosyVoice')
+_here = os.path.dirname(os.path.abspath(__file__))
+repo_dir = os.path.join(_here, 'CosyVoice')
 matcha = os.path.join(repo_dir, 'third_party', 'Matcha-TTS')
 if os.path.isdir(matcha):
     sys.path.insert(0, matcha)
 if os.path.isdir(repo_dir):
     sys.path.insert(0, repo_dir)
+
+# 【v1.4.102 修 worker 启动即崩】CosyVoice 的 frontend.py 无条件 `import whisper`
+# 与 `import pyworld`，但推理链根本不用它们（whisper 只用来算参考音 mel 前端，
+# pyworld 只在训练期提 F0）。本机 openai-whisper 装不上，缺这俩会让 worker 一
+# 启动就 ModuleNotFoundError → 命令行闪一下就没了、试听永远「合成中」。
+# 项目自带 cosyvoice_stub 提供这两个模块的最小实现（whisper 用 torchaudio 复刻
+# mel 前端，与官方一致），这里在 import cosyvoice 之前注入路径。
+# 桩目录随 FrameCut.spec 一起打包，源码模式/EXE 都能用。
+_stub_dir = os.path.join(_here, 'cosyvoice_stub')
+if os.path.isdir(_stub_dir):
+    sys.path.insert(0, _stub_dir)
 
 try:  # Windows 管道默认跟随本地编码（中文系统是 GBK），显式切 UTF-8
     sys.stdin.reconfigure(encoding='utf-8')
