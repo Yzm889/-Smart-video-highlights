@@ -3049,6 +3049,26 @@ function openSettings(sec){
   }).catch(e => toast('读取配置失败：' + e.message, 'bad'));
 }
 $('tbSettings').addEventListener('click', openSettings);
+// v1.4.104 工具栏「更多」下拉：点击展开、点外部/选项后收起。
+// 注意：菜单里的按钮 id 全部沿用原来的，既有绑定不需要改。
+(function(){
+  const btn = $('tbMore'), menu = $('tbMoreMenu');
+  if(!btn || !menu) return;
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const show = menu.style.display === 'none';
+    menu.style.display = show ? '' : 'none';
+    btn.classList.toggle('active', show);
+  });
+  document.addEventListener('click', (e) => {
+    if(menu.style.display !== 'none' && !menu.contains(e.target) && e.target !== btn){
+      menu.style.display = 'none'; btn.classList.remove('active');
+    }
+  });
+  menu.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    menu.style.display = 'none'; btn.classList.remove('active');
+  }));
+})();
 $('tbSrt').addEventListener('click', importSrt);
 $('tbMusic').addEventListener('click', pickLocalMusic);
 $('settingsClose').addEventListener('click', () => $('settingsMask').style.display = 'none');

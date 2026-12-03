@@ -904,3 +904,257 @@ body.lcp-on .fc-notice{bottom:212px}
   color:var(--warn)}
 .lcp-rv-warn li::before{content:'⚠';position:absolute;left:0;top:4px;font-size:11px}
 .lcp-rv-ok{font-size:12.5px;color:var(--ok);padding:4px 0}
+
+/* ==========================================================
+   v1.4.104 专业深色重构（覆盖式：不动原规则，只提优先级）
+   理念：正式产品 = 单一视觉焦点 + 信息分层 + 呼吸感。
+   ① 工具栏：主流程三步突出，次要功能降为图标、不再平铺抢眼
+   ② 首屏：去掉占地过大的 hero，改成紧凑标题 + 步骤胶囊；说明降噪
+   ③ 全局：去掉花哨渐变/发光，统一字号层级
+   ========================================================== */
+
+/* ---------- ① 工具栏：主次分明 ---------- */
+html[data-pro-ui] .toolbar{
+  height:44px;padding:0 12px;gap:4px;
+  background:var(--panel);border-bottom:0.5px solid var(--line);
+}
+html[data-pro-ui] .proj-name{
+  font-size:13px;font-weight:500;letter-spacing:0;max-width:180px;
+  color:var(--txt);padding-right:4px;
+}
+html[data-pro-ui] .tb-sep{margin:0 8px;opacity:.6}
+/* 次要按钮：缩成图标优先的紧凑态，标题靠 title 悬浮 */
+html[data-pro-ui] .tb-btn:not(.primary):not(.active){
+  padding:6px 9px;font-size:12px;font-weight:400;color:var(--muted);
+  background:transparent;border-color:transparent;
+}
+html[data-pro-ui] .tb-btn:not(.primary):hover{
+  background:var(--panel2);border-color:var(--line2);color:var(--txt);
+}
+/* 主流程三步：统一的实心强调，不再一个绿一个灰 */
+html[data-pro-ui] .tb-btn.primary{
+  background:var(--acc-dim);border-color:var(--acc-line);color:var(--acc-tint);
+  font-weight:500;padding:6px 14px;box-shadow:none;font-size:12.5px;
+}
+html[data-pro-ui] .tb-btn.primary:hover:not(:disabled){
+  background:var(--acc);color:var(--on-acc);box-shadow:none;
+}
+html[data-pro-ui] .tb-btn.primary:disabled{opacity:.28}
+/* 轨道开关：小圆点式，降低存在感 */
+html[data-pro-ui] .tb-btn.tgl{
+  padding:5px 10px;font-size:11.5px;border-radius:999px;
+  background:transparent;border-color:var(--line);
+}
+html[data-pro-ui] .tb-btn.tgl.on{
+  background:var(--acc-dim);border-color:var(--acc-line-soft);color:var(--acc-tint);font-weight:500;
+}
+/* 本地/云端切换：收敛为小胶囊 */
+html[data-pro-ui] .mode-sw{border-color:var(--line);background:var(--panel2);padding:2px}
+html[data-pro-ui] .mode-sw button{padding:4px 10px;font-size:11.5px;font-weight:400}
+html[data-pro-ui] .mode-sw button.on{font-weight:500}
+/* 设置按钮固定为图标感 */
+html[data-pro-ui] #tbSettings{margin-left:4px}
+
+/* ---------- ② 首屏：紧凑 + 分层 ---------- */
+html[data-pro-ui] .np-wrap{
+  width:min(1160px,94vw);grid-template-columns:300px minmax(0,1fr);gap:18px;
+}
+html[data-pro-ui] .np-hero{
+  padding:20px;border-radius:16px;background:var(--panel2);
+  border:0.5px solid var(--line);
+}
+html[data-pro-ui] .np-hero-logo{
+  width:36px;height:36px;line-height:36px;font-size:18px;border-radius:10px;
+  background:var(--acc-dim);border:0.5px solid var(--acc-line-soft);margin-bottom:12px;
+}
+html[data-pro-ui] .np-hero-t{font-size:19px;font-weight:500;letter-spacing:0;margin-bottom:4px}
+html[data-pro-ui] .np-hero-t span{
+  font-size:10px;font-weight:400;letter-spacing:.12em;color:var(--dim);
+}
+html[data-pro-ui] .np-hero-sub{font-size:12px;line-height:1.6;color:var(--muted);margin-bottom:18px}
+/* 三步：胶囊化，弱化背景块 */
+html[data-pro-ui] .np-steps{gap:6px;margin-bottom:18px}
+html[data-pro-ui] .np-step{
+  padding:9px 10px;border-radius:10px;background:transparent;border:0.5px solid var(--line);
+}
+html[data-pro-ui] .np-step i{
+  width:20px;height:20px;line-height:20px;font-size:11px;font-weight:500;
+  background:var(--acc-dim);color:var(--acc-tint);border:none;
+}
+html[data-pro-ui] .np-step b{font-size:12.5px;font-weight:500;color:var(--txt)}
+html[data-pro-ui] .np-step span{font-size:11px;color:var(--dim);line-height:1.5}
+/* 特性徽章：去掉描边噪音，纯文字点缀 */
+html[data-pro-ui] .np-feat{
+  font-size:11px;color:var(--dim);border:none;background:transparent;padding:0 10px 0 0;
+}
+html[data-pro-ui] .np-feat:first-child{padding-left:0}
+/* 右侧卡片：留白 + 统一字号 */
+html[data-pro-ui] .np-card{
+  padding:20px;border-radius:16px;background:var(--panel);
+  border:0.5px solid var(--line);
+}
+html[data-pro-ui] .np-drop2{gap:10px;margin-bottom:18px}
+html[data-pro-ui] .np-pick,.np-srt{
+  min-height:74px;border-radius:12px;font-size:13px;font-weight:500;
+  border:0.5px dashed var(--line2);background:var(--panel2);
+}
+html[data-pro-ui] .np-pick:hover,.np-srt:hover{
+  border-color:var(--acc-line);background:var(--acc-dim);
+}
+html[data-pro-ui] .field label{font-size:12.5px;font-weight:500;color:var(--txt)}
+html[data-pro-ui] .field input,
+html[data-pro-ui] .field textarea,
+html[data-pro-ui] .field select{font-size:13px}
+/* 说明文字：统一降为次要灰、收紧行距，不再一大段 */
+html[data-pro-ui] .np-card .hint,
+html[data-pro-ui] .np-opts .hint{
+  font-size:11px;color:var(--dim);line-height:1.55;margin-top:6px;
+}
+html[data-pro-ui] .np-opts label.chk{font-size:12px;color:var(--muted)}
+html[data-pro-ui] .np-adv-toggle{font-size:12px;color:var(--muted)}
+/* 主 CTA：唯一的实心高亮 */
+html[data-pro-ui] #npGo{
+  font-size:14px;font-weight:500;padding:12px 24px;border-radius:12px;
+  letter-spacing:.02em;
+}
+html[data-pro-ui] .np-hint{font-size:11.5px;color:var(--dim)}
+
+/* ---------- ③ 全局降噪 ---------- */
+html[data-pro-ui] .btn,html[data-pro-ui] .mini-btn{font-weight:400}
+html[data-pro-ui] .set-h{font-size:13px;font-weight:500}
+html[data-pro-ui] .set-tag{
+  font-size:10px;font-weight:400;color:var(--dim);
+  background:transparent;border-color:var(--line);
+}
+
+/* ---------- v1.4.104 工具栏「更多」下拉 ---------- */
+html[data-pro-ui] .tb-group{display:flex;gap:4px;align-items:center}
+html[data-pro-ui] .tb-group.tb-flow{
+  padding:3px;background:var(--panel2);border:0.5px solid var(--line);border-radius:10px;
+}
+html[data-pro-ui] .tb-group.tb-flow .tb-btn.primary{
+  padding:5px 14px;font-size:12.5px;background:transparent;
+  border-color:transparent;color:var(--muted);
+}
+html[data-pro-ui] .tb-group.tb-flow .tb-btn.primary:not(:disabled):hover{
+  background:var(--acc-dim);color:var(--acc-tint);
+}
+html[data-pro-ui] .tb-group.tb-flow .tb-btn.primary:disabled{opacity:.25}
+html[data-pro-ui] .tb-tracks{gap:2px}
+html[data-pro-ui] .tb-more-wrap{position:relative}
+html[data-pro-ui] .tb-more-menu{
+  position:absolute;top:calc(100% + 8px);right:0;z-index:100;
+  min-width:190px;padding:6px;
+  background:var(--panel);border:0.5px solid var(--line2);border-radius:12px;
+  box-shadow:var(--shadow-2);
+}
+html[data-pro-ui] .tb-more-menu .tb-btn{
+  display:flex;align-items:center;gap:9px;width:100%;justify-content:flex-start;
+  padding:8px 10px;font-size:12.5px;color:var(--muted);
+  background:transparent;border-color:transparent;border-radius:8px;
+}
+html[data-pro-ui] .tb-more-menu .tb-btn:hover{
+  background:var(--panel2);color:var(--txt);border-color:transparent;
+}
+html[data-pro-ui] .tb-more-sep{height:1px;background:var(--line);margin:5px 6px}
+html[data-pro-ui] .tb-more-row{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:7px 10px;font-size:12px;color:var(--muted);
+}
+html[data-pro-ui] .tb-more-row .mode-sw{border-color:var(--line2)}
+html[data-pro-ui] #tbMore.active{background:var(--acc-dim);color:var(--acc-tint)}
+
+/* ---------- v1.4.104 首屏降噪：长说明默认收成一行 ---------- */
+html[data-pro-ui] .np-opts .hint,
+html[data-pro-ui] .np-card > .field .hint:not(#npTierHint),
+html[data-pro-ui] #npTierHint{
+  display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;
+  overflow:hidden;font-size:11px;line-height:1.5;color:var(--dim);
+  cursor:help;transition:all .18s ease;
+}
+html[data-pro-ui] .np-opts .hint:hover,
+html[data-pro-ui] .np-card > .field .hint:not(#npTierHint):hover,
+html[data-pro-ui] #npTierHint:hover{
+  -webkit-line-clamp:unset;white-space:normal;color:var(--muted);
+}
+/* 档位选择框：把冗长的 option 文字在收起态截断（title 悬浮看全称） */
+html[data-pro-ui] #npTier{font-size:12px}
+/* 复选框文案精简视觉权重 */
+html[data-pro-ui] .np-opts .chk{margin-bottom:5px}
+
+/* ---------- v1.4.104 编辑视图：三栏呼吸感 ---------- */
+html[data-pro-ui] .editor{gap:10px;padding:10px}
+html[data-pro-ui] .ed-left,
+html[data-pro-ui] .ed-right{
+  border:0.5px solid var(--line);border-radius:14px;background:var(--panel);
+  overflow:hidden;
+}
+html[data-pro-ui] .panel-head{
+  font-size:12.5px;font-weight:500;padding:11px 14px;
+  border-bottom:0.5px solid var(--line);background:transparent;
+}
+html[data-pro-ui] .ph-sub{font-size:11px;color:var(--dim);font-weight:400}
+html[data-pro-ui] .cap-tools{gap:6px;padding:9px 12px}
+html[data-pro-ui] .cap-tools .mini-btn{
+  font-size:11.5px;padding:5px 9px;border-color:var(--line);color:var(--muted);
+}
+html[data-pro-ui] .cap-list{padding:4px 8px 12px}
+html[data-pro-ui] .ed-center{gap:10px}
+html[data-pro-ui] .video-shell{
+  border:0.5px solid var(--line);border-radius:14px;overflow:hidden;background:#000;
+}
+html[data-pro-ui] .tl-card{
+  border:0.5px solid var(--line);border-radius:14px;background:var(--panel);
+  padding:10px 12px;
+}
+html[data-pro-ui] .tl-head{font-size:12.5px;font-weight:500;padding-bottom:8px}
+html[data-pro-ui] .hint-inline{font-size:11px;color:var(--dim);font-weight:400}
+html[data-pro-ui] .ins-body{padding:12px;font-size:12px}
+html[data-pro-ui] .empty-state{font-size:13px;color:var(--muted)}
+html[data-pro-ui] .empty-state small{font-size:11px;color:var(--dim)}
+
+/* ---------- v1.4.104 设置视图降噪 ---------- */
+html[data-pro-ui] .set-intro-h{font-size:16px;font-weight:500}
+html[data-pro-ui] .set-intro-sub{font-size:12px;color:var(--muted)}
+html[data-pro-ui] .set-h{font-size:13.5px;font-weight:500;color:var(--txt)}
+html[data-pro-ui] .set-sec .hint{font-size:11px;color:var(--dim);line-height:1.5}
+/* 版本号 tag 收敛成极淡的小字，不再像徽章 */
+html[data-pro-ui] .set-tag{
+  font-size:10px;color:var(--dim2);border:none;background:transparent;padding:0 6px;
+}
+
+/* ---------- v1.4.104 首屏单栏居中：消灭左栏空白 ---------- */
+html[data-pro-ui] #newProj .np-wrap{
+  grid-template-columns:minmax(0,1fr);width:min(880px,92vw);
+  grid-template-rows:auto minmax(0,1fr);gap:14px;padding:18px 0;
+}
+html[data-pro-ui] #newProj .np-hero{
+  display:flex;align-items:center;gap:16px;padding:14px 20px;
+  border-radius:14px;background:var(--panel2);border:0.5px solid var(--line);
+  overflow:visible;
+}
+html[data-pro-ui] #newProj .np-hero-logo{margin:0;flex:none}
+html[data-pro-ui] #newProj .np-hero-t{font-size:17px;margin:0;flex:none}
+html[data-pro-ui] #newProj .np-hero-sub{display:none}
+html[data-pro-ui] #newProj .np-steps{
+  display:flex;flex-direction:row;gap:6px;margin:0;flex:1;justify-content:flex-end;
+}
+html[data-pro-ui] #newProj .np-step{
+  flex:1;max-width:150px;padding:6px 8px;gap:6px;align-items:center;
+}
+html[data-pro-ui] #newProj .np-step i{flex:none;width:18px;height:18px;line-height:18px}
+html[data-pro-ui] #newProj .np-step b{font-size:11.5px;display:block}
+html[data-pro-ui] #newProj .np-step span{display:none}
+html[data-pro-ui] #newProj .np-feats{display:none}
+html[data-pro-ui] #newProj .np-main{
+  justify-content:flex-start;overflow-y:auto;
+}
+html[data-pro-ui] #newProj .np-card{flex:none}
+html[data-pro-ui] #newProj .np-card textarea{min-height:130px}
+/* 环境卡放主卡片上方，不占左栏 */
+html[data-pro-ui] #newProj .np-main-env{width:100%;max-width:none}
+
+/* ---------- v1.4.104 去装饰：去掉彩虹渐变线与重阴影 ---------- */
+html[data-pro-ui] .np-card::before{display:none}
+html[data-pro-ui] .np-card{box-shadow:none}
+html[data-pro-ui] #newProj .np-hero-t span{color:var(--dim);font-size:9.5px}

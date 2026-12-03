@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-pro-ui>
 <head>
 <meta charset="UTF-8">
 <title>一帧成片</title>
-<link rel="stylesheet" href="desktop.css?v=101">
+<link rel="stylesheet" href="desktop.css?v=102">
 </head>
 <body>
 <!-- SVG 图标库（线性 · currentColor 跟随变色） -->
@@ -67,31 +67,39 @@
   <span class="menu-title">v1.4.30</span>
 </div>
 
-<!-- 工具栏 -->
+<!-- 工具栏（v1.4.104 专业重构：主流程突出，次要功能收进「更多」） -->
 <div class="toolbar">
   <span class="proj-name" id="projName">未打开项目</span>
-  <span class="tb-sep"></span>
-  <button class="tb-btn" id="tbNarrate" title="解说项目：写剧情 → 配音 → 成片"><svg class="ic"><use href="#i-mic"/></svg>解说</button>
-  <button class="tb-btn" id="tbLiveClip" title="直播录像自动找高光，切成 N 条保留原声的短视频"><svg class="ic"><use href="#i-film"/></svg>直播切片</button>
-  <button class="tb-btn" id="tbEnvCheck" title="环境检查：引擎/模型/显存状态（就绪时平时不弹）"><svg class="ic"><use href="#i-search"/></svg>环境检查</button>
-  <span class="tb-sep"></span>
-  <button class="tb-btn primary" id="tbGenerate"><svg class="ic"><use href="#i-mic"/></svg>① 出稿</button>
-  <button class="tb-btn primary" id="tbDub" disabled><svg class="ic"><use href="#i-mic"/></svg>② 配音</button>
-  <button class="tb-btn" id="tbReScript" title="用当前引擎与设置重新出稿（新开一轮，可与当前稿对比取舍）。每步调法：台词→设置换 whisper 重①；稿子→改文字或换文本模型重①；配音→②里单句重配或换 TTS 重②；对齐→③前逐句面板换画面" style="display:none">↻ 重出稿</button>
-  <button class="tb-btn" id="tbCompose" disabled><svg class="ic"><use href="#i-film"/></svg>③ 合成视频</button>
-  <span class="tb-flex"></span>
-  <button class="tb-btn" id="tbSrt" title="导入 SRT 字幕文件（字幕是命脉：剧情理解准+时间轴零偏差）"><svg class="ic"><use href="#i-subtitle"/></svg>导入字幕</button>
-  <button class="tb-btn" id="tbMusic" title="选择本地音乐文件（加配乐）"><svg class="ic"><use href="#i-music"/></svg>配乐</button>
-  <button class="tb-btn" id="tbMusicLib" title="免费踩点音乐库（离线可用）"><svg class="ic"><use href="#i-search"/></svg>曲库</button>
-  <button class="tb-btn tgl on" id="tbNarr" title="整条解说配音轨开关"><svg class="ic"><use href="#i-mic"/></svg>解说轨</button>
-  <button class="tb-btn tgl on" id="tbOrig" title="整条原片声音轨开关"><svg class="ic"><use href="#i-volume"/></svg>原声轨</button>
-  <span class="tb-sep"></span>
-  <div class="mode-sw" id="modeSw" title="解说管线：本地模型（免费·占本机显存）或云端模型（不占显存·按量计费）">
-    <button type="button" id="modeLocal" class="on">💻 本地</button>
-    <button type="button" id="modeCloud">☁ 云端</button>
-    <button type="button" id="modeCfg" title="云端配置页（服务商 / key / 模型 / 测试）">⚙</button>
+  <div class="tb-group tb-flow">
+    <button class="tb-btn primary" id="tbGenerate" title="① 出稿：AI 写解说稿"><svg class="ic"><use href="#i-mic"/></svg>出稿</button>
+    <button class="tb-btn primary" id="tbDub" disabled title="② 配音"><svg class="ic"><use href="#i-mic"/></svg>配音</button>
+    <button class="tb-btn primary" id="tbCompose" disabled title="③ 合成视频"><svg class="ic"><use href="#i-film"/></svg>合成</button>
   </div>
-  <button class="tb-btn" id="tbSettings" title="AI 配置：Key / 模型 / 配音音色 / Whisper 下载"><svg class="ic"><use href="#i-settings"/></svg>设置</button>
+  <span class="tb-flex"></span>
+  <div class="tb-group tb-tracks">
+    <button class="tb-btn tgl on" id="tbNarr" title="整条解说配音轨开关"><svg class="ic"><use href="#i-mic"/></svg>解说</button>
+    <button class="tb-btn tgl on" id="tbOrig" title="整条原片声音轨开关"><svg class="ic"><use href="#i-volume"/></svg>原声</button>
+  </div>
+  <div class="tb-more-wrap">
+    <button class="tb-btn" id="tbMore" title="更多工具">⋯ 更多</button>
+    <div class="tb-more-menu" id="tbMoreMenu" style="display:none">
+      <button class="tb-btn" id="tbNarrate"><svg class="ic"><use href="#i-mic"/></svg>解说项目</button>
+      <button class="tb-btn" id="tbLiveClip"><svg class="ic"><use href="#i-film"/></svg>直播切片</button>
+      <button class="tb-btn" id="tbEnvCheck"><svg class="ic"><use href="#i-search"/></svg>环境检查</button>
+      <button class="tb-btn" id="tbReScript" style="display:none">↻ 重出稿</button>
+      <div class="tb-more-sep"></div>
+      <button class="tb-btn" id="tbSrt"><svg class="ic"><use href="#i-subtitle"/></svg>导入字幕</button>
+      <button class="tb-btn" id="tbMusic"><svg class="ic"><use href="#i-music"/></svg>配乐</button>
+      <button class="tb-btn" id="tbMusicLib"><svg class="ic"><use href="#i-search"/></svg>曲库</button>
+      <div class="tb-more-sep"></div>
+      <div class="tb-more-row"><span>管线</span><div class="mode-sw" id="modeSw">
+        <button type="button" id="modeLocal" class="on">本地</button>
+        <button type="button" id="modeCloud">云端</button>
+        <button type="button" id="modeCfg" title="云端配置">⚙</button>
+      </div></div>
+    </div>
+  </div>
+  <button class="tb-btn" id="tbSettings" title="AI 配置"><svg class="ic"><use href="#i-settings"/></svg>设置</button>
 </div>
 
 <!-- 主工作区 -->
@@ -102,16 +110,16 @@
       <aside class="np-hero">
         <div class="np-hero-logo">🎬</div>
         <h1 class="np-hero-t">一帧成片<span>FRAMECUT · AI 解说工作台</span></h1>
-        <p class="np-hero-sub">选择一段本地视频，写下剧情——AI 按剧情挑画面、写解说、配音，全程本地免费。</p>
+        <p class="np-hero-sub">本地视频 → 剧情 → 成片，全程免费。</p>
         <div class="np-steps">
-          <div class="np-step"><i>1</i><div><b>导入视频与字幕</b><span>本地文件不上传；字幕让台词对齐零偏差</span></div></div>
-          <div class="np-step"><i>2</i><div><b>写下剧情</b><span>开头 → 冲突 → 结局，或直接贴解说稿</span></div></div>
-          <div class="np-step"><i>3</i><div><b>生成成片</b><span>挑画面 · 写解说 · 配音 · 字幕一条龙</span></div></div>
+          <div class="np-step"><i>1</i><div><b>导入视频与字幕</b><span>本地文件不上传</span></div></div>
+          <div class="np-step"><i>2</i><div><b>写下剧情</b><span>开头 → 冲突 → 结局</span></div></div>
+          <div class="np-step"><i>3</i><div><b>生成成片</b><span>挑画面 · 配音 · 字幕</span></div></div>
         </div>
         <div class="np-feats">
-          <span class="np-feat">🔒 全程本地免费</span>
-          <span class="np-feat">🎬 台词引用原声</span>
-          <span class="np-feat">☁ 可选云端加速</span>
+          <span class="np-feat">🔒 本地免费</span>
+          <span class="np-feat">🎬 原声引用</span>
+          <span class="np-feat">☁ 可选云端</span>
         </div>
       </aside>
       <main class="np-main">
@@ -895,6 +903,6 @@
   </div>
 </div>
 
-<script src="desktop.js?v=101"></script>
+<script src="desktop.js?v=102"></script>
 </body>
 </html>
