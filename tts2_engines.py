@@ -996,6 +996,24 @@ def indextts2_speak(text, out_path, emo_vector=None, emo_text=None,
         req['spk'] = spk
     srv = _get_idx()
     ok, err, code = srv.ask(req)
+    # 【2026-12-03】emo_text 自愈：worker 构造 IndexTTS2 时没有传 use_qwen_emo=True
+    # （infer_v2_5 默认 False），而 use_emo_text=True 在那边是硬错误：
+    #   "use_emo_text=True requires QwenEmotion, but it was not loaded at init"
+    # 后果是 emotion=auto 时**每一句都失败**，然后被静默降级到系统 SAPI（机器人音）——
+    # 实测 run-1-20261203-222505 30/30 句 engine=none、narr*.wav 全 0 字节。
+    # 这里识别这一条错误，去掉 emo_text 重试一次（emo_vector 保留）：
+    # 让「文字情感不可用」退化成「这句没有文字情感」，而不是「整片没声音」。
+    if (not ok) and req.get('emo_text') and (
+            'QwenEmotion' in str(err or '') or 'use_emo_text' in str(err or '')):
+        req.pop('emo_text', None)
+        req.pop('emo_alpha', None)
+        ok, err2, code2 = srv.ask(req)
+        if ok:
+            if diag is not None:
+                diag['note'] = 'emo_text 不可用（worker 未加载 QwenEmotion），本句已降级为无文字情感'
+            err, code = '', code2
+        else:
+            err, code = err2, code2
     _fill(diag, srv, 'indextts2', err, code=code)
     return ok and os.path.isfile(out_path) and os.path.getsize(out_path) > 1000
 
