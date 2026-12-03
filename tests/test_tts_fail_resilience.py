@@ -156,10 +156,14 @@ def test_local_tts_speak_stashes_fail_code_in_tls(monkeypatch, tmp_path):
     monkeypatch.setattr(_TLS, 'tts_engine_fails', {}, raising=False)
     monkeypatch.setattr(T, 'load_ai_config',
                         lambda: {'tts_local': {'engine': 'indextts2'}})
-    # 兜底链是 ['indextts2','qwen3tts']：把 Qwen3 关掉，别让本机真资产跑真链
+    # 【2026-12-03】Qwen3 摘除后兜底链是 ['indextts2','edge','chattts','sherpa','sapi']：
+    # 本机 sapi 会把「失败」变成「降级成功」，必须把兜底全关掉才测得到分类码。
     monkeypatch.setattr(T2, 'indextts2_ready', lambda: True)
     monkeypatch.setattr(T2, 'qwen3tts_ready', lambda: False)
     monkeypatch.setattr(T2, 'voice_ref', lambda instruct=None: r'C:\ref.wav')
+    for _n in ('edge_tts_available', 'chattts_available', 'sherpa_tts_available'):
+        monkeypatch.setattr(T, _n, lambda: False)
+    monkeypatch.setattr(T, 'sapi_tts', lambda *a, **k: False)
 
     def _speak(text, out, diag=None, **kw):
         if diag is not None:

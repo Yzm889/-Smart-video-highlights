@@ -87,14 +87,12 @@ statusPayloads.unshift(_st(true, true));
 await state.fill();
 out.both = {auto: els.setTtsEngine.value,
             autoText: (els.setTtsEngine.innerHTML.match(/value="auto"[^>]*>([^<]*)/)||[])[1],
-            qwenText: (els.setTtsEngine.innerHTML.match(/value="qwen3tts"[^>]*>([^<]*)/)||[])[1],
             hint: els.ttsEngineHint.textContent};
 
 /* ② 只装 Qwen3-TTS（主人现状）：自动标签必须说清「当前用谁」 */
 statusPayloads.unshift(_st(true, false));
 await state.fill();
 out.qwenOnly = {autoText: (els.setTtsEngine.innerHTML.match(/value="auto"[^>]*>([^<]*)/)||[])[1],
-                qwenText: (els.setTtsEngine.innerHTML.match(/value="qwen3tts"[^>]*>([^<]*)/)||[])[1],
                 hint: els.ttsEngineHint.textContent};
 
 /* ③ 都没装：引导去模型中心 */
@@ -118,7 +116,6 @@ def test_engine_guidance_follows_real_state():
     out = json.loads(p.stdout.strip().splitlines()[-1])
     # 双装：克隆优先
     assert "IndexTTS 2.5 克隆优先" in out["both"]["autoText"], out["both"]
-    assert "克隆" in out["both"]["qwenText"]
     # 只装 Qwen3-TTS（主人现状）：自动标签必须说清「当前用谁」
     # 【v1.4.91 Qwen3 移出链】indextts2 未装 → edge 兜底（不再落 Qwen3）
     assert "IndexTTS 未装" in out["qwenOnly"]["autoText"], out["qwenOnly"]
@@ -136,5 +133,7 @@ def test_guidance_source_pins():
     assert "_engHint.textContent = _autoEngineHint(st2)" in js
     # 引擎状态区：先说「现在能不能跑」再说缺什么
     assert "现在就能配音" in js, '引擎状态区缺「可配音」引导行'
-    assert "另一个装不装都不影响当前使用" in js
+    # 【2026-12-02 Qwen3-TTS 摘除】旧文案随引擎一起删了，改钉现在真实存在的两条：
+    assert "IndexTTS 未装：当前「自动」用 edge-tts 兜底" in js, '未装时的兜底引导必须写清'
+    assert "['cosyvoice'," in js, 'CosyVoice3 必须留在引擎下拉里'
     assert _cache_bust_ok(html), '缓存戳必须成对'

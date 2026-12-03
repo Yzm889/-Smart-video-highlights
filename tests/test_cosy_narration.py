@@ -12,6 +12,8 @@ import os
 import re
 import sys
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
@@ -99,8 +101,10 @@ def test_worker_synth_uses_instruct2(monkeypatch):
 
     import numpy as np
     import soundfile as sf
-    import torch
-    import torchaudio
+    # torch 只在 CosyVoice 自己的 venv 里（主环境/CI 都没有）：缺了就跳过，
+    # 别让「没装 GPU 依赖」变成一条假红（2026-12-03 全量实测暴露）。
+    torch = pytest.importorskip('torch')
+    torchaudio = pytest.importorskip('torchaudio')
 
     # 测试环境无 torchcodec，用 numpy 拼 + soundfile 写替代 torchaudio 后端
     frames = {}
@@ -132,8 +136,8 @@ def test_worker_synth_zero_shot_fallback(monkeypatch):
     import cosyvoice_worker as W
     import numpy as np
     import soundfile as sf
-    import torch
-    import torchaudio
+    torch = pytest.importorskip('torch')
+    torchaudio = pytest.importorskip('torchaudio')
     calls = []
 
     class FakeModel:

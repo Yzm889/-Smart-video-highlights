@@ -83,12 +83,20 @@ def test_auto_dispatches_to_indextts2_with_fixed_ref(monkeypatch, tmp_path):
 
 
 def test_no_engine_ready_fails_loudly(monkeypatch, tmp_path):
-    """两个新引擎都没装时不许静默掉到机械音：明确返回失败。"""
+    """整条兜底链都不可用时必须明确返回失败，不许静默"成功"。
+
+    【2026-12-03】auto 链是 ['indextts2','edge','chattts','sherpa','sapi']，
+    Windows 上 sapi 恒可用——旧断言「没装两个新引擎就失败」在真机上恒假（CI Linux
+    上才偶然通过）。这里把所有兜底显式关掉，钉的才是「全链失败要如实报错」。
+    """
     monkeypatch.delattr(T._TLS, 'tts_engine', raising=False)
     monkeypatch.setattr(T, 'load_ai_config',
                         lambda: {'tts_local': {'engine': 'auto'}})
     monkeypatch.setattr(T2, 'qwen3tts_ready', lambda: False)
     monkeypatch.setattr(T2, 'indextts2_ready', lambda: False)
+    for _n in ('edge_tts_available', 'chattts_available', 'sherpa_tts_available'):
+        monkeypatch.setattr(T, _n, lambda: False)
+    monkeypatch.setattr(T, 'sapi_tts', lambda *a, **k: False)
     ok, eng, _p = T.local_tts_speak('测试', str(tmp_path / 'n.wav'))
     assert ok is False and eng is None
 

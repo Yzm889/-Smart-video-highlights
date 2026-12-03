@@ -16,9 +16,11 @@
 
 本文件钉住三件事：
   1. auto 链首选克隆路线（indextts2）；
-  2. 参考音只造一次、带 instruct 指纹缓存、造完释放 Qwen3 显存；
+  2. 参考音只复用**一条**（带 instruct 指纹缓存）；【2026-12-02】Qwen3-TTS 已摘除，
+     不再现造样本——没有历史缓存就返回 None，由 IndexTTS2 用自带示例音；
   3. 逐句合成必须把同一个 spk 传给引擎，不许让它退回自带默认音。
 """
+import hashlib
 import os
 import sys
 
@@ -78,57 +80,53 @@ def test_explicitly_chosen_qwen3_also_clones(tmp_path, monkeypatch):
 
 
 def test_voice_ref_reuses_cached_sample(tmp_path, monkeypatch):
-    """已经造过就不该再花 20 秒重造 —— 跨集复用同一把嗓子。"""
+    """有历史样本就直接复用（跨集同一把嗓子），且绝不再调 Qwen3 重造。"""
     monkeypatch.setattr(T2, 'BIN_DIR', str(tmp_path))
-    monkeypatch.setattr(T2, 'qwen3tts_ready', lambda: True)
-    monkeypatch.setattr(T2, '_stop_engine', lambda srv: None)
-    called = []
 
-    def fake(text, out, instruct=None):
-        called.append(1)
-        open(out, 'wb').write(b'0' * 40000)
-        return True
+    def boom(*a, **k):
+        raise AssertionError('Qwen3-TTS 已摘除，不许再造参考音')
 
-    monkeypatch.setattr(T2, 'qwen3tts_speak', fake)
-    p1 = T2.voice_ref('沉稳男声')
-    p2 = T2.voice_ref('沉稳男声')
-    assert p1 and p1 == p2
-    assert len(called) == 1, '第二次必须命中缓存，不能重造'
+    monkeypatch.setattr(T2, 'qwen3tts_speak', boom)
+    key = hashlib.md5('沉稳男声'.encode('utf-8')).hexdigest()[:10]
+    sample = tmp_path / ('voice_ref_%s.wav' % key)
+    sample.write_bytes(b'0' * 40000)
+    assert T2.voice_ref('沉稳男声') == str(sample)
+    assert T2.voice_ref('沉稳男声') == str(sample)
 
 
-def test_voice_ref_mints_and_frees_qwen(tmp_path, monkeypatch):
-    """造样本：调一次 qwen3、落盘，然后把 Qwen3 的显存让给 IndexTTS2。"""
+def test_voice_ref_does_not_mint_after_qwen_removal(tmp_path, monkeypatch):
+    """【v1.4.101】不再用 Qwen3 现造样本：无历史缓存 → None，且不该为它腾显存。
+
+    旧行为（v1.4.20）是「造一条样本 → 释放 Qwen3 → IndexTTS2 克隆」。
+    2026-12-02 主人定摘除 Qwen3-TTS，样本来源改为安装器从 IndexTTS2 参考音复制，
+    本函数因此反向钉住：路径里不许再出现「为了造样本去调 qwen3」。
+    """
     monkeypatch.setattr(T2, 'BIN_DIR', str(tmp_path))
-    monkeypatch.setattr(T2, 'qwen3tts_ready', lambda: True)
-    stop = []
-    monkeypatch.setattr(T2, '_stop_engine', lambda srv: stop.append(srv))
-
-    def fake_speak(text, out, instruct=None):
-        assert text == T2.VOICE_REF_TEXT
-        open(out, 'wb').write(b'0' * 40000)
-        return True
-
-    monkeypatch.setattr(T2, 'qwen3tts_speak', fake_speak)
-    p = T2.voice_ref('沉稳男声')
-    assert p and os.path.isfile(p) and os.path.getsize(p) >= 20000
-    assert stop, '造完音色必须释放 Qwen3，否则 IndexTTS2 的 6.6GB 装不下'
+    called, stopped = [], []
+    monkeypatch.setattr(T2, 'qwen3tts_speak',
+                        lambda *a, **k: called.append(1) or True)
+    monkeypatch.setattr(T2, '_stop_engine', lambda srv: stopped.append(srv))
+    assert T2.voice_ref('沉稳男声') is None
+    assert not called, '摘除后不许再为造样本启动 Qwen3'
+    assert not stopped, '没造样本就不该腾显存'
 
 
 def test_voice_ref_key_follows_instruct(tmp_path, monkeypatch):
-    """用户改音色描述 → 必须造一把新的，不能沿用旧嗓子。"""
+    """用户改音色描述 → 命中另一条样本（缓存键带 instruct 指纹），不能沿用旧嗓子。"""
     monkeypatch.setattr(T2, 'BIN_DIR', str(tmp_path))
-    monkeypatch.setattr(T2, 'qwen3tts_ready', lambda: True)
-    monkeypatch.setattr(T2, 'qwen3tts_speak',
-                        lambda text, out, instruct=None: bool(
-                            open(out, 'wb').write(b'0' * 40000)) or True)
-    monkeypatch.setattr(T2, '_stop_engine', lambda srv: None)
-    a = T2.voice_ref('沉稳男声')
-    b = T2.voice_ref('清亮女声')
-    assert a != b
+    a = tmp_path / ('voice_ref_%s.wav'
+                    % hashlib.md5('沉稳男声'.encode('utf-8')).hexdigest()[:10])
+    b = tmp_path / ('voice_ref_%s.wav'
+                    % hashlib.md5('清亮女声'.encode('utf-8')).hexdigest()[:10])
+    a.write_bytes(b'0' * 40000)
+    b.write_bytes(b'0' * 40000)
+    assert T2.voice_ref('沉稳男声') == str(a)
+    assert T2.voice_ref('清亮女声') == str(b)
+    assert str(a) != str(b)
 
 
 def test_voice_ref_none_when_qwen_missing(tmp_path, monkeypatch):
-    """Qwen3 没装好 → 返回 None，由调用方退回引擎自带示例音（仍是一个固定的人）。"""
+    """无历史样本 → 返回 None，由调用方退回引擎自带示例音（仍是一个固定的人）。"""
     monkeypatch.setattr(T2, 'BIN_DIR', str(tmp_path))
     monkeypatch.setattr(T2, 'qwen3tts_ready', lambda: False)
     assert T2.voice_ref('沉稳男声') is None
