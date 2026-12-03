@@ -5686,16 +5686,35 @@ def tts_test_speak(text='这是一段中文配音试听。', emo_name=None):
     # 如果不同步，就又变成「试听 Qwen3 现造人 / 成片 IndexTTS2 克隆」。
     # 现在两边共用 _engine_order_for()：只取链上第一个真正能用的引擎，
     # 失败绝不降级到第二个（v1.4.17 的「试听不许静默降级」依然成立）。
-    from tts_engines import _engine_order_for, _first_available_engine
+    from tts_engines import (_engine_order_for, _first_available_engine,
+                             cosy_emotion_instruct, cosy_normalize_rate,
+                             cosyvoice_speak)
     _first = _first_available_engine(_engine_order_for(eng_set))
     use_idx = (_first == 'indextts2')
+    use_cosy = (_first == 'cosyvoice')
     # 时间戳文件名避免连点两次互相覆盖；新引擎输出 wav
     out = os.path.join(out_dir, 'sample_%d.wav' % int(time.time() * 1000))
     diag = {}
     _emo_vec = None
     if emo_name and emo_name in getattr(T2, 'EMO_VECTORS', {}):
         _emo_vec = T2.EMO_VECTORS[emo_name]
-    if use_idx:
+    # 【v1.4.102 修】试听下拉能选 CosyVoice3，但这里以前只认 indextts2/qwen3tts，
+    # 选了 CosyVoice 就掉进 qwen3tts_speak（Qwen3 已摘除）→ 永远「合成中」卡死。
+    # 现在补上分支，且与成片同逻辑：同一情感模式 + 同一语速归一化 + 同一参考音。
+    if use_cosy:
+        _cosy_instruct = cosy_emotion_instruct(cfg.get('cosy_mode', 'plain'),
+                                               emo_name or '')
+        ok = cosyvoice_speak(text, out, instruct=_cosy_instruct)
+        if ok:
+            try:
+                cosy_normalize_rate(out, cfg.get('cosy_rate', 5.0), text)
+            except Exception:
+                pass
+        eng = 'cosyvoice'
+        if not ok:
+            from tts_engines import _COSYVOICE
+            diag['reason'] = (_COSYVOICE.get('error') or '').strip()[:160]
+    elif use_idx:
         # 与正式配音同参：同一条参考音、同一档语速；带情绪词时用该 8 维向量
         _ref = T2.voice_ref(cfg.get('instruct'))
         if _emo_vec:
@@ -5739,7 +5758,8 @@ def tts_test_speak(text='这是一段中文配音试听。', emo_name=None):
         return False, msg, None, ''
     rel = os.path.relpath(out, OUTDIR).replace('\\', '/')
     label = {'qwen3tts': 'Qwen3-TTS · VoiceDesign',
-             'indextts2': 'IndexTTS2'}.get(eng, eng)
+             'indextts2': 'IndexTTS2',
+             'cosyvoice': 'CosyVoice3 · 解说'}.get(eng, eng)
     extra = ('，%s' % diag['note']) if diag.get('note') else ''
     return True, '✅ 试听已生成（%s，%.1f 秒%s）' % (
         label, probe_audio_len(out) or 0, extra), eng, rel

@@ -182,3 +182,18 @@ def test_preview_failure_shows_real_reason(monkeypatch, tmp_path):
     assert ok is False
     assert '显存不足' in msg and '11671' in msg
     assert '未就绪或加载超时' not in msg, '不能再拿模糊文案糊弄用户'
+
+
+def test_preview_supports_cosyvoice(monkeypatch):
+    """回归：选 CosyVoice3 后点试听不能卡死（旧版掉进 qwen3tts 分支）。
+
+    2026-12-03 主人实测：设置里选「CosyVoice3」点试听，按钮一直「合成中…」几分钟
+    不出声。根因是 tts_test_speak 只认 indextts2/qwen3tts 两条路，cosyvoice 落到
+    else 分支走 qwen3tts_speak（已摘除）→ 卡死。试听必须和成片一样认 CosyVoice。
+    """
+    src = open(os.path.join(ROOT, 'webui_server.py'), encoding='utf-8').read()
+    assert 'use_cosy = (_first == \'cosyvoice\')' in src, '必须识别 cosyvoice 引擎'
+    assert 'if use_cosy:' in src, '必须有 cosyvoice 试听分支'
+    assert 'cosyvoice_speak(text, out, instruct=_cosy_instruct)' in src, (
+        '试听必须真的调 cosyvoice_speak')
+    assert "'cosyvoice': 'CosyVoice3" in src, '结果标签要认 CosyVoice3'
