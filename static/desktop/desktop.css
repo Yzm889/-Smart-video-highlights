@@ -1158,3 +1158,102 @@ html[data-pro-ui] #newProj .np-main-env{width:100%;max-width:none}
 html[data-pro-ui] .np-card::before{display:none}
 html[data-pro-ui] .np-card{box-shadow:none}
 html[data-pro-ui] #newProj .np-hero-t span{color:var(--dim);font-size:9.5px}
+
+/* ---------- v1.4.104 去掉重复菜单行（元素保留，JS 绑定不受影响）---------- */
+/* 这行「文件/编辑/视图/帮助」是 HTML 自绘菜单（非 pywebview 原生），
+   与工具栏的「⋯更多」功能重复。隐藏 DOM 但保留元素，JS 里的 menu 绑定
+   （轨道状态同步 / 版本号更新）照常工作。 */
+html[data-pro-ui] .menu,
+html[data-pro-ui] .menu-title{display:none!important}
+html[data-pro-ui] .brand b{font-size:13px;font-weight:500}
+html[data-pro-ui] .brand i{font-size:9px;letter-spacing:.1em;color:var(--dim)}
+
+/* ---------- v1.4.104 强制收起首屏说明（提高优先级）---------- */
+html[data-pro-ui] #newProj .np-card .hint,
+html[data-pro-ui] #newProj .np-opts .hint,
+html[data-pro-ui] #npTierHint{
+  display:block!important;
+  max-height:18px!important;
+  overflow:hidden!important;
+  white-space:nowrap!important;
+  text-overflow:ellipsis!important;
+  font-size:11px!important;
+  line-height:18px!important;
+  margin-top:4px!important;
+}
+html[data-pro-ui] #newProj .np-card .hint:hover,
+html[data-pro-ui] #newProj .np-opts .hint:hover,
+html[data-pro-ui] #npTierHint:hover{
+  max-height:none!important;white-space:normal!important;overflow:visible!important;
+}
+
+/* ---------- v1.4.104 设置页深度重排 ---------- */
+html[data-pro-ui] .modal.settings{
+  width:min(820px,92vw);max-height:88vh;padding:0;overflow:hidden;
+  background:var(--panel);border:0.5px solid var(--line2);border-radius:16px;
+}
+html[data-pro-ui] .modal.settings .modal-title{
+  margin:0;padding:16px 22px;font-size:14px;font-weight:500;
+  border-bottom:0.5px solid var(--line);
+}
+/* 简介：去渐变、压成一行 */
+html[data-pro-ui] .set-intro{
+  background:transparent;border:none;padding:12px 22px 0;margin:0;
+}
+html[data-pro-ui] .set-intro-h{font-size:13px;font-weight:500;margin:0 0 3px}
+html[data-pro-ui] .set-intro-sub{
+  font-size:11px;color:var(--dim);line-height:1.5;
+  max-height:17px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+}
+/* tab：胶囊化、统一字重 */
+html[data-pro-ui] .set-tabs{
+  padding:10px 22px;margin:0 0 4px;gap:6px;border-bottom:0.5px solid var(--line);
+}
+html[data-pro-ui] .set-tab{
+  font-size:12px;font-weight:400;padding:6px 14px;border-radius:8px;
+}
+html[data-pro-ui] .set-tab.active{font-weight:500}
+html[data-pro-ui] .set-theme{font-size:11px}
+/* 分区：滚动容器 + 卡片间距 */
+html[data-pro-ui] .set-panes{
+  padding:14px 22px 22px;max-height:calc(88vh - 150px);overflow-y:auto;
+}
+html[data-pro-ui] .set-pane{gap:12px}
+html[data-pro-ui] .set-sec{
+  background:var(--panel2);border:0.5px solid var(--line);border-radius:12px;
+  padding:14px 16px;
+}
+html[data-pro-ui] .set-sec.lead{background:var(--panel2);border-color:var(--acc-line-soft)}
+html[data-pro-ui] .set-h{font-size:13px;font-weight:500;margin-bottom:8px}
+html[data-pro-ui] .set-num{
+  width:18px;height:18px;font-size:10.5px;font-weight:500;
+  background:var(--acc-dim);color:var(--acc-tint);border:none;
+}
+html[data-pro-ui] .set-sec label{
+  font-size:11.5px;color:var(--muted);margin:9px 0 4px;font-weight:400;
+}
+html[data-pro-ui] .set-sec input[type=text],
+html[data-pro-ui] .set-sec input[type=password],
+html[data-pro-ui] .set-sec select{
+  background:var(--panel);border:0.5px solid var(--line2);border-radius:8px;
+  font-size:12.5px;padding:7px 10px;
+}
+/* 说明文字：收成一行、hover 展开 */
+html[data-pro-ui] .set-sec .hint,
+html[data-pro-ui] .set-row .hint{
+  font-size:10.5px;line-height:16px;color:var(--dim);
+  max-height:16px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+}
+html[data-pro-ui] .set-sec .hint:hover,
+html[data-pro-ui] .set-row .hint:hover{
+  max-height:none;white-space:normal;
+}
+/* 情感区 / CosyVoice 新控件：视觉独立分组 */
+html[data-pro-ui] #setCosyMode,
+html[data-pro-ui] #setCosyRate{
+  border-color:var(--acc-line-soft);background:var(--acc-dim);color:var(--acc-tint);
+}
+/* 设置底部按钮区 */
+html[data-pro-ui] #settingsSave{
+  font-weight:500;padding:8px 20px;border-radius:9px;
+}

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <title>一帧成片</title>
-<link rel="stylesheet" href="desktop.css?v=102">
+<link rel="stylesheet" href="desktop.css?v=103">
 </head>
 <body>
 <!-- SVG 图标库（线性 · currentColor 跟随变色） -->
@@ -88,9 +88,21 @@
       <button class="tb-btn" id="tbEnvCheck"><svg class="ic"><use href="#i-search"/></svg>环境检查</button>
       <button class="tb-btn" id="tbReScript" style="display:none">↻ 重出稿</button>
       <div class="tb-more-sep"></div>
+      <button class="tb-btn mi" data-act="new">新建项目</button>
+      <button class="tb-btn mi" data-act="history">成片历史</button>
+      <button class="tb-btn mi" data-act="storage">存储管理</button>
+      <button class="tb-btn mi" data-act="openfolder">打开成片文件夹</button>
+      <div class="tb-more-sep"></div>
+      <button class="tb-btn mi" data-act="undo">撤销</button>
+      <button class="tb-btn mi" data-act="redo">重做</button>
+      <button class="tb-btn mi" data-act="addcap">添加字幕</button>
+      <button class="tb-btn mi" data-act="delcap">删除选中段</button>
+      <div class="tb-more-sep"></div>
       <button class="tb-btn" id="tbSrt"><svg class="ic"><use href="#i-subtitle"/></svg>导入字幕</button>
       <button class="tb-btn" id="tbMusic"><svg class="ic"><use href="#i-music"/></svg>配乐</button>
       <button class="tb-btn" id="tbMusicLib"><svg class="ic"><use href="#i-search"/></svg>曲库</button>
+      <div class="tb-more-sep"></div>
+      <button class="tb-btn mi" data-act="about">关于</button>
       <div class="tb-more-sep"></div>
       <div class="tb-more-row"><span>管线</span><div class="mode-sw" id="modeSw">
         <button type="button" id="modeLocal" class="on">本地</button>
@@ -903,6 +915,6 @@
   </div>
 </div>
 
-<script src="desktop.js?v=102"></script>
+<script src="desktop.js?v=103"></script>
 </body>
 </html>
