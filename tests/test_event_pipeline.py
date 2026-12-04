@@ -99,11 +99,58 @@ def test_build_pipeline_fallback_chain(monkeypatch, tmp_path):
     assert EP.build_pipeline('no.mp4', None, str(tmp_path)) == ([], {}, [])
 
 
+def test_action_chain_from_card_excludes_inference():
+    card = ('前言 ### 1.【动作链】男子拿起大锤砸墙，随后转身。 '
+            '### 2.【因果推断】他在宣泄机场失利。 ### 3.【关键细节】黄色安全帽。')
+    got = EP.action_chain_from_card(card)
+    assert '拿起大锤' in got and '随后转身' in got
+    assert '因果推断' not in got and '机场失利' not in got and '关键细节' not in got
+    assert '前言' not in got
+    assert EP.action_chain_from_card('纯黑画面，无法生成镜头卡') == ''
+
+
+def test_scene_action_chains_no_shared_narrative_or_slivers():
+    scenes = [{'start': 0, 'end': 9.5}, {'start': 9.5, 'end': 30}]
+    shots = [(0, 10), (10, 30)]
+    cards = {
+        '0': '1.【动作链】机场男子照镜子。2.【因果推断】不应进入下一场。',
+        1: '1.【动作链】工人在天台吃三明治。2.【关键细节】餐盒。',
+    }
+    got = EP.scene_action_chains(scenes, shots, cards)
+    assert got[0] == '机场男子照镜子。'
+    assert got[1] == '工人在天台吃三明治。'
+    assert '机场' not in got[1] and '三明治' not in got[0]
+    assert EP.scene_action_chains(scenes, shots, {}) == {}
+
+
+def test_scene_action_chains_deterministic_and_length_limited():
+    scenes = [{'start': 0, 'end': 30}]
+    shots = [(0, 10), (10, 20), (20, 30)]
+    cards = {i: '【动作链】' + ('动作%d' % i) * 50 + '【因果推断】推测' for i in range(3)}
+    first = EP.scene_action_chains(scenes, shots, cards, max_chars=80)
+    second = EP.scene_action_chains(scenes, shots, cards, max_chars=80)
+    assert first == second
+    assert 0 < len(first[0]) <= 80 and first[0].endswith('…')
+
+
+def test_merge_scene_action_chains_clears_stale_and_preserves_fields():
+    original = {
+        '0': {'story': '保留剧情', 'who': '甲', 'event_chain': '机场旧污染'},
+        1: {'act': '冲突', 'keywords': ['工地'], 'event_chain': '旧叙述'},
+    }
+    merged = EP.merge_scene_action_chains(original, {0: '工地砸墙'})
+    assert merged[0] == {'story': '保留剧情', 'who': '甲', 'event_chain': '工地砸墙'}
+    assert merged[1] == {'act': '冲突', 'keywords': ['工地']}
+    assert '0' not in merged
+    assert original['0']['event_chain'] == '机场旧污染', '纯函数不得改写输入'
+
+
 def test_wired_into_narrate_movie_with_fallback():
-    """源码钉：narrate_movie 先走流水线，失败退回旧事件链通道；叙述按重叠覆盖。"""
+    """源码钉：L1 动作链接入场景，L2 不再直接覆盖；失败退回旧通道。"""
     src = open(os.path.join(ROOT, 'movie_narrator.py'), encoding='utf-8').read()
-    i = src.index('_narrs = build_pipeline(video_path')
+    i = src.index('build_pipeline(video_path')
     block = src[i:i + 2200]
     assert '_vlm_event_windows' in block, '流水线失败必须退回旧事件链'
-    assert 'event_chain' in block, '叙述必须并入 scene_story 的 event_chain'
+    assert 'scene_action_chains' in block and 'merge_scene_action_chains' in block
+    assert "['event_chain'] = best" not in block, '共享 L2 叙述不得直接复制到场景'
     assert 'from event_pipeline import build_pipeline' in src

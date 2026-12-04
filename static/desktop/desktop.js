@@ -2990,11 +2990,16 @@ $('modeLocal').addEventListener('click', () => {
 $('modeCloud').addEventListener('click', () => showCloudPage());
 $('modeCfg').addEventListener('click', () => showCloudPage());
 
-/* ── 【v1.4.98 主题切换】四主题即时生效 + localStorage 记忆 ── */
+/* ── 【v1.4.108 主题切换】同模板四配色即时生效 + localStorage 记忆 ── */
 function applyTheme(t){
   if(['teal','indigo','amber','light'].indexOf(t) < 0) t = 'teal';
   document.documentElement.dataset.theme = t;
   try{ localStorage.setItem('fcTheme', t); }catch(e){}
+  document.querySelectorAll('[data-theme-choice]').forEach(b => {
+    const on = b.dataset.themeChoice === t;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
   const el = $('setTheme');
   if(el) el.value = t;
 }
@@ -3003,6 +3008,9 @@ setModeActive('local');
   let t = 'teal';
   try{ t = localStorage.getItem('fcTheme') || 'teal'; }catch(e){}
   applyTheme(t);
+  document.querySelectorAll('[data-theme-choice]').forEach(b => {
+    b.addEventListener('click', () => applyTheme(b.dataset.themeChoice));
+  });
   const el = $('setTheme');
   if(el) el.addEventListener('change', () => applyTheme(el.value));
 })();

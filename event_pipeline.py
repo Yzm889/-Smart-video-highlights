@@ -199,6 +199,83 @@ def shot_cards(video_path, shots, run_dir, progress=None, per_shot=5, max_cards=
     return out
 
 
+def action_chain_from_card(card):
+    """从三段式镜头卡中只取【动作链】，不携带因果推测或关键细节。"""
+    text = re.sub(r'\s+', ' ', str(card or '')).strip()
+    match = re.search(r'动作链', text)
+    if not match:
+        return ''
+    text = text[match.end():].lstrip(' 】】]**：:')
+    next_section = re.search(r'因果推断|关键细节', text)
+    if next_section:
+        text = text[:next_section.start()]
+    # 切掉下一节标题留在尾部的编号/Markdown 残片。
+    text = re.sub(
+        r'(?:\s+-{3})?\s*(?:#{1,6}\s*)?(?:\d+\s*[.、]\s*)?'
+        r'(?:\*\*)?[【\[]?\s*$', '', text)
+    text = text.replace('**', '').replace('__', '')
+    text = re.sub(r'\s+[*•]\s+', ' ', text)
+    return re.sub(r'\s+', ' ', text).strip(' -—')
+
+
+def _limit_chain(text, max_chars):
+    if len(text) <= max_chars:
+        return text
+    if max_chars <= 1:
+        return '…'[:max_chars]
+    return text[:max_chars - 1].rstrip('；，、 ') + '…'
+
+
+def scene_action_chains(scene_descs, shots, cards, max_chars=600):
+    """把逐镜头动作链按真实时间交叠映射到场景，不复制共享的 L2 剧情推测。
+
+    只有交叠达到镜头时长 20% 才收录，避免场景边界零点几秒的旧镜头
+    污染下一场。没有有效镜头卡时留空，由调用方清除陈旧事件链。
+    """
+    try:
+        limit = max(1, int(max_chars))
+    except (TypeError, ValueError):
+        limit = 600
+    out = {}
+    for j, scene in enumerate(scene_descs or []):
+        try:
+            a0 = float(scene.get('start', 0) or 0)
+            b0 = float(scene.get('end', 0) or 0)
+        except (AttributeError, TypeError, ValueError):
+            continue
+        actions = []
+        for k, shot in enumerate(shots or []):
+            try:
+                a1, b1 = float(shot[0]), float(shot[1])
+            except (IndexError, TypeError, ValueError):
+                continue
+            overlap = min(b0, b1) - max(a0, a1)
+            if b1 <= a1 or overlap <= 0 or overlap < 0.2 * (b1 - a1):
+                continue
+            action = action_chain_from_card((cards or {}).get(k, (cards or {}).get(str(k), '')))
+            if action and action not in actions:
+                actions.append(action)
+        if actions:
+            out[j] = _limit_chain('；'.join(actions), limit)
+    return out
+
+
+def merge_scene_action_chains(scene_story, chains):
+    """纯函数合并：规范场景索引、清除旧事件链，保留其他剧情字段。"""
+    merged = {}
+    for key, value in (scene_story or {}).items():
+        try:
+            idx = int(key)
+        except (TypeError, ValueError):
+            idx = key
+        entry = merged.setdefault(idx, {})
+        entry.update({k: v for k, v in dict(value or {}).items() if k != 'event_chain'})
+    for idx, chain in (chains or {}).items():
+        if chain:
+            merged.setdefault(idx, {})['event_chain'] = str(chain)
+    return merged
+
+
 # ---------------------------------------------------------------------------
 # L2 场景聚合（LLM 懂层：镜头卡+台词 → 场景叙述）
 # ---------------------------------------------------------------------------

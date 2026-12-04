@@ -2,8 +2,11 @@
 <html lang="zh-CN" data-pro-ui>
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>一帧成片</title>
-<link rel="stylesheet" href="desktop.css?v=104">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23171b16'/%3E%3Cpath d='M16 22h32v26H16zM16 30h32M24 22v26M40 22v26' fill='none' stroke='%23c8ef72' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="desktop.css?v=106">
+<link rel="stylesheet" href="studio.css?v=106">
 </head>
 <body>
 <!-- SVG 图标库（线性 · currentColor 跟随变色） -->
@@ -76,6 +79,12 @@
     <button class="tb-btn primary" id="tbCompose" disabled title="③ 合成视频"><svg class="ic"><use href="#i-film"/></svg>合成</button>
   </div>
   <span class="tb-flex"></span>
+  <div class="theme-picker" id="themePicker" role="group" aria-label="界面配色">
+    <button type="button" class="theme-dot on" data-theme-choice="teal" aria-label="青绿碳" aria-pressed="true" title="青绿碳"><span></span></button>
+    <button type="button" class="theme-dot" data-theme-choice="indigo" aria-label="靛蓝深海" aria-pressed="false" title="靛蓝深海"><span></span></button>
+    <button type="button" class="theme-dot" data-theme-choice="amber" aria-label="琥珀暗夜" aria-pressed="false" title="琥珀暗夜"><span></span></button>
+    <button type="button" class="theme-dot" data-theme-choice="light" aria-label="白昼浅色" aria-pressed="false" title="白昼浅色"><span></span></button>
+  </div>
   <div class="tb-group tb-tracks">
     <button class="tb-btn tgl on" id="tbNarr" title="整条解说配音轨开关"><svg class="ic"><use href="#i-mic"/></svg>解说</button>
     <button class="tb-btn tgl on" id="tbOrig" title="整条原片声音轨开关"><svg class="ic"><use href="#i-volume"/></svg>原声</button>
@@ -120,18 +129,26 @@
   <div class="newproj" id="newProj">
     <div class="np-wrap">
       <aside class="np-hero">
-        <div class="np-hero-logo">🎬</div>
-        <h1 class="np-hero-t">一帧成片<span>FRAMECUT · AI 解说工作台</span></h1>
-        <p class="np-hero-sub">本地视频 → 剧情 → 成片，全程免费。</p>
+        <div class="np-hero-brand">
+          <div class="np-hero-logo"><svg class="ic"><use href="#i-film"/></svg></div>
+          <span>FRAMECUT / STUDIO</span>
+        </div>
+        <h1 class="np-hero-t">把一部电影，<br><em>剪成一段好故事。</em><span>AI 解说工作台</span></h1>
+        <p class="np-hero-sub">理解画面、匹配解说、生成配音与字幕。你专注于故事，其余交给工作台。</p>
+        <div class="np-reel" aria-hidden="true">
+          <div class="np-reel-frames"><span></span><span></span><span></span></div>
+          <div class="np-reel-track"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <b></b>
+        </div>
         <div class="np-steps">
-          <div class="np-step"><i>1</i><div><b>导入视频与字幕</b><span>本地文件不上传</span></div></div>
-          <div class="np-step"><i>2</i><div><b>写下剧情</b><span>开头 → 冲突 → 结局</span></div></div>
-          <div class="np-step"><i>3</i><div><b>生成成片</b><span>挑画面 · 配音 · 字幕</span></div></div>
+          <div class="np-step"><i>1</i><div><b>导入素材</b><span>视频与字幕，本地读取</span></div></div>
+          <div class="np-step"><i>2</i><div><b>讲述剧情</b><span>粘贴梗概或完整解说稿</span></div></div>
+          <div class="np-step"><i>3</i><div><b>生成成片</b><span>画面、配音、字幕一次完成</span></div></div>
         </div>
         <div class="np-feats">
-          <span class="np-feat">🔒 本地免费</span>
-          <span class="np-feat">🎬 原声引用</span>
-          <span class="np-feat">☁ 可选云端</span>
+          <span class="np-feat"><svg class="ic"><use href="#i-film"/></svg>画面级理解</span>
+          <span class="np-feat"><svg class="ic"><use href="#i-volume"/></svg>原声引用</span>
+          <span class="np-feat"><svg class="ic"><use href="#i-settings"/></svg>本地 / 云端可选</span>
         </div>
       </aside>
       <main class="np-main">
@@ -145,6 +162,10 @@
           <div class="env-rows" id="envRows"><div class="ins-empty">检查中…</div></div>
         </div>
         <div class="np-card">
+          <div class="np-card-head">
+            <div><h2>新建解说项目</h2><p>先选择素材，再告诉 AI 你想讲什么。</p></div>
+            <span class="np-local-badge"><i></i>本地工作区</span>
+          </div>
           <div class="migrate-banner" id="migBanner" style="display:none">
             <div class="mb-txt">📦 检测到全新环境——可从旧版本导入：配置、成片、历史、模型</div>
             <div class="mig-acts">
@@ -154,12 +175,12 @@
           </div>
           <div class="np-drop2">
             <button class="np-pick" id="npPick">
-              <svg class="ic ic-big"><use href="#i-folder"/></svg>
-              <span id="npPickLabel">从电脑选择视频</span>
+              <span class="np-pick-icon"><svg class="ic ic-big"><use href="#i-folder"/></svg></span>
+              <span class="np-pick-copy"><span id="npPickLabel">选择视频文件</span><small>MP4 / MKV / MOV · 从电脑导入</small></span>
             </button>
             <button class="np-srt" id="npSrt">
-              <svg class="ic ic-big"><use href="#i-subtitle"/></svg>
-              <span id="npSrtLabel">导入字幕（SRT / ASS / VTT）——靠台词找画面，成片质量的命脉</span>
+              <span class="np-pick-icon"><svg class="ic ic-big"><use href="#i-subtitle"/></svg></span>
+              <span class="np-pick-copy"><span id="npSrtLabel">添加字幕</span><small>SRT / ASS / VTT · 推荐</small></span>
             </button>
           </div>
           <div id="npLastMedia" style="margin-bottom:8px"></div>
@@ -177,7 +198,7 @@
           <div class="np-opts">
             <label class="chk"><input type="checkbox" id="npScript"> 这是写好的完整解说稿（AI 不改一字）</label>
             <label class="chk"><input type="checkbox" id="npCut" checked> 剧情精剪（保留高光，剪掉填充——成片约 10 分钟）</label>
-            <div class="hint" style="margin-top:-4px">两种都出完整成片，区别在画面：勾上=只保留解说覆盖的画面，其余剪掉，成片长度跟着解说走（20 分钟原片 → 约 3~10 分钟）；不勾=原片整长一秒不剪，解说与字幕叠在原位、配音偏长会自动加速——适合只加解说音轨、不动原片画面的用法。</div>
+            <details class="np-help"><summary>剧情精剪与保留全片有什么区别？</summary><p>两种都出完整成片。勾上时，只保留解说覆盖的画面，成片长度跟随解说；不勾时，原片一秒不剪，解说与字幕叠在原位，适合只增加解说音轨。</p></details>
             <label class="chk"><input type="checkbox" id="npBgm"> 加背景音乐（解说时自动闪避）</label>
           </div>
           <div class="field" style="margin-top:8px">
@@ -190,7 +211,7 @@
             </select>
             <div class="hint" id="npTierHint">平衡档：全片每 12 秒看一帧，没有台词的打斗/对视/吻戏也会进候选池。实测（20 分钟素材）：画面索引 1 分钟，整条流水线约 11 分钟——配音 7 分钟是共同地板。</div>
           </div>
-          <button class="np-adv-toggle" id="npAdvToggle">⚙ 高级设置（时长 · 字幕 · 导出交付）<span class="adv-arrow" id="npAdvArrow">展开 ▾</span></button>
+          <button class="np-adv-toggle" id="npAdvToggle"><span><svg class="ic"><use href="#i-settings"/></svg>高级设置（时长 · 字幕 · 导出交付）</span><span class="adv-arrow" id="npAdvArrow">展开 ▾</span></button>
       <div class="adv-body" id="npAdvBody" style="display:none">
         <div class="preset-bar">
           <span class="preset-label">参数预设</span>
@@ -231,11 +252,11 @@
         </div>
         <div class="hint">改完自动记忆，下次生成直接用</div>
       </div>
-      <button class="btn primary big" id="npGo" disabled>🎙 开始生成</button>
+      <button class="btn primary big" id="npGo" disabled><svg class="ic"><use href="#i-film"/></svg>开始生成</button>
         <div class="np-hint" id="npHint">选择视频并填写剧情后开始</div>
       </div>
       <div class="env-card np-recent" id="recentCard" style="display:none">
-        <div class="env-head"><span>🕘 最近项目（点击继续调整或合成）</span><button class="mini-btn" id="recentRefresh">刷新</button></div>
+        <div class="env-head"><span><svg class="ic"><use href="#i-history"/></svg>最近项目（点击继续调整或合成）</span><button class="mini-btn" id="recentRefresh">刷新</button></div>
         <div class="recent-list" id="recentList"></div>
       </div>
     </main>
@@ -915,6 +936,6 @@
   </div>
 </div>
 
-<script src="desktop.js?v=104"></script>
+<script src="desktop.js?v=106"></script>
 </body>
 </html>

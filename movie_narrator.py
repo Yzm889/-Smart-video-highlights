@@ -4626,31 +4626,24 @@ def _narrate_by_plot(video_path, plot, params, run_dir, progress=None, movie_nam
                 # 【v1.4.98 ETA】L1 占整轮 3/4 时间却从不推 pct → 传插值区间 46→49
                 # （46=抽样段末端，49=全篇对齐起点；中途 剧情理解 43 的既有回退由
                 # _eta_note 的单调守卫兜住）
-                _shots, _cards, _narrs = build_pipeline(video_path, asr, run_dir,
-                                                        progress=progress, pct_range=(46, 49))
+                _shots, _cards, _ = build_pipeline(video_path, asr, run_dir,
+                                                   progress=progress, pct_range=(46, 49))
             except AbortError:
                 raise
             except Exception as e:
                 _log.info('[DIAG] 画面流水线失败，退回旧事件链: %s' % str(e)[:120])
-                _narrs = []
             if progress is not None and (_shots or _cards):
                 # 【v1.4.94 镜头级对齐】镜头边界+镜头卡传给锚定层（段内镜头级精修）
                 progress['shots'] = [[float(a), float(b)] for a, b in (_shots or [])]
                 progress['shot_cards'] = {str(k): v for k, v in (_cards or {}).items()}
-            if _narrs:
-                # 场景叙述按重叠覆盖到 scene_descs 段的 event_chain
-                for _j, sc in enumerate(scene_descs):
-                    a0, b0 = float(sc.get('start', 0) or 0), float(sc.get('end', 0) or 0)
-                    best, best_ov = None, 0.0
-                    for (a1, b1, txt) in _narrs:
-                        ov = min(b0, b1) - max(a0, a1)
-                        if ov > best_ov:
-                            best_ov, best = ov, txt
-                    if best:
-                        scene_story.setdefault(_j, {})['event_chain'] = best
-                        _n_ev += 1
-                _log.info('[DIAG] 画面流水线: %d 段叙述并入 scene_story（覆盖 %d 段）'
-                          % (len(_narrs), _n_ev))
+            if _shots and _cards:
+                # 共享的 L2 剧情推测不能直接复制给多个场景。只把各镜头自己的
+                # 动作链按时间交叠并入；无卡场景清除旧值，避免缓存污染继续参与对齐。
+                _chains = scene_action_chains(scene_descs, _shots, _cards)
+                scene_story = merge_scene_action_chains(scene_story, _chains)
+                _n_ev = len(_chains)
+                _log.info('[DIAG] 画面流水线: %d 张镜头卡提取动作链（覆盖 %d 段）'
+                          % (len(_cards), _n_ev))
             else:
                 try:
                     _ev = _vlm_event_windows(video_path, scene_descs, asr, run_dir, progress)
@@ -4663,7 +4656,7 @@ def _narrate_by_plot(video_path, plot, params, run_dir, progress=None, movie_nam
                     raise
                 except Exception as e:
                     _log.info('[DIAG] 镜头事件链失败(不影响出片): %s' % str(e)[:120])
-            if _n_ev and scene_story:
+            if scene_story and ((_shots and _cards) or _n_ev):
                 _cache_save(_story_cache_key, scene_story)
         # 分幕 + 故事线：这是「解说讲剧情而不是描述画面」的关键一步。
         # 用户自带稿子时不需要——那是给写稿用的素材，稿子已经有了。
@@ -6136,6 +6129,7 @@ from vlm_index import (  # noqa: F401,E402  v1.4.41 拆出
     narr_tier, _tier_field_spec, _detect_opening,
     _vlm_sample_timeline, _vlm_sample_captions, _vlm_event_windows)
 from event_pipeline import build_pipeline  # noqa: F401,E402  v1.4.93 画面理解流水线
+from event_pipeline import scene_action_chains, merge_scene_action_chains  # noqa: F401,E402
 from narration_align import (  # noqa: F401,E402  v1.4.42 拆出
     _scene_info_pen, _beat_info_pen, _default_jump_cap, _JUMP_CAP_RATIO,
     _effective_jump_cap, _algo_align_beats_to_scenes, _isotonic,
