@@ -633,7 +633,10 @@ def _cut_video_by_spans(video_path, spans, run_dir, progress=None, voice_durs=No
                 _af.append('apad=pad_dur=%.2f' % _pad)
             if _af:
                 cmd += ['-af', ','.join(_af)]
-            cmd += _w.video_encode_args_interim()
+            _enc_args = _w.video_encode_args_interim()
+            _enc_start = len(cmd)
+            cmd += _enc_args
+            _enc_end = len(cmd)
             if _tm_chain:
                 cmd += list(BT709_TAGS)
             cmd += ['-threads', '0']
@@ -644,7 +647,26 @@ def _cut_video_by_spans(video_path, spans, run_dir, progress=None, voice_durs=No
             cmd += [p]
             rc, _o, e = ffmpeg_run(cmd)
             if rc != 0 or not os.path.exists(p):
-                raise RuntimeError('片段 %d 剪切失败: %s' % (i, e.decode('utf-8', 'ignore')[-200:]))
+                # 【v1.6.2 片段级 CPU 兜底】nvenc 探测通过 ≠ 每次编码都成功：探测是极短
+                # 测试，实际编码可能因 GPU 状态变化失败（实测日志 `vendor_id : [0][0][0][0]`，
+                # 片段 0 剪切失败）。旧实现这里直接 raise → 外层 except → **静默回退原片**，
+                # 成片变成未剪辑的 20 分钟原片，等于精剪完全没做（最坏结果）。
+                # 现在：先强制 CPU 编码重试该片段，并把 nvenc 在本进程内标记为不可用，
+                # 后续片段不再重复踩同一个坑。
+                _log.warning('[DIAG] 片段 %d 剪切失败，CPU 编码兜底重试：%s'
+                             % (i, e.decode('utf-8', 'ignore')[-160]))
+                try:
+                    _w.reset_encoder_probe()
+                    _w._ENC_CACHE['probe'] = False
+                except Exception:
+                    pass
+                _cpu = _w.video_encode_args_interim()
+                _cmd2 = cmd[:_enc_start] + _cpu + cmd[_enc_end:]
+                rc, _o, e = ffmpeg_run(_cmd2)
+                if rc != 0 or not os.path.exists(p):
+                    raise RuntimeError('片段 %d 剪切失败（CPU 兜底仍失败）: %s'
+                                       % (i, e.decode('utf-8', 'ignore')[-200:]))
+                _log.info('[DIAG] 片段 %d CPU 编码兜底成功' % i)
             pieces.append(p)
             _pd = seg_len * f if abs(f - 1.0) > 0.005 else seg_len
             piece_durs.append(_pd + _pad)   # 定格补尾计入新时间轴
