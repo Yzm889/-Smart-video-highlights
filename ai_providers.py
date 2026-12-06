@@ -1175,6 +1175,8 @@ def local_llm_cfg():
             'base_url': _cc['base_url'],
             'model': _cc['model'],
             'api_key': _cc['api_key'],
+            # 状态页必须知道有效配置来自哪里：云端模型名不能拿去匹配本机 Ollama。
+            'source': 'cloud',
         }
     return {
         'enabled': cfg.get('enabled', False),
@@ -1182,6 +1184,7 @@ def local_llm_cfg():
         # 默认与桌面版装机引导一致（2026-11-07：EXE 无配置快照时旧默认 qwen2.5 会拉错模型）
         'model': cfg.get('model') or 'qwen3:8b',
         'api_key': cfg.get('api_key') or '',
+        'source': 'local',
     }
 
 # ---------------------------------------------------------------------------

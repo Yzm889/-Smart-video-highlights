@@ -620,6 +620,54 @@ def start_ollama_service(exe):
         return False
 
 
+# 自动启动只负责服务，不安装 Ollama、不拉取任何模型。状态用于防止应用启动、
+# 任务启动和并发点击在同一时刻各自拉起一个 ollama serve。
+_OLLAMA_AUTO_LOCK = __import__('threading').Lock()
+_OLLAMA_AUTO_STATE = {'last_attempt': 0.0}
+
+
+def ensure_ollama_service(wait=True, timeout=30):
+    """确保本机 Ollama 服务已启动；已运行则零操作，未安装则安静返回 False。
+
+    20 秒去重窗口避免服务启动失败时被状态轮询或连续点击打成进程风暴。
+    wait=True 供任务入口等待就绪，避免本地模型在 11434 尚未监听时抢先请求。
+    这里绝不调用 dispatch_ollama_install / ollama pull，模型仍由下载中心显式管理。
+    """
+    import time as _time
+    state = ollama_service_state()
+    if state.get('running'):
+        return True
+    exe = state.get('exe') or ''
+    if not exe:
+        return False
+    now = _time.monotonic()
+    with _OLLAMA_AUTO_LOCK:
+        launch = now - float(_OLLAMA_AUTO_STATE.get('last_attempt') or 0.0) >= 20.0
+        if launch:
+            _OLLAMA_AUTO_STATE['last_attempt'] = now
+    if launch and not start_ollama_service(exe):
+        return False
+    if not wait:
+        return True
+    deadline = _time.monotonic() + max(0.0, float(timeout))
+    while True:
+        if ollama_service_state().get('running'):
+            return True
+        if _time.monotonic() >= deadline:
+            return False
+        _time.sleep(0.25)
+
+
+def ensure_ollama_service_async():
+    """后台自动启动；不拖住桌面窗口或 HTTP 请求。返回线程便于验收与测试。"""
+    import threading as _threading
+    thread = _threading.Thread(target=ensure_ollama_service,
+                               kwargs={'wait': True, 'timeout': 30},
+                               name='ollama-autostart', daemon=True)
+    thread.start()
+    return thread
+
+
 def dispatch_ollama_install(req, prog):
     """下载 OllamaSetup.exe（gh-proxy.com 国内加速）→ 静默安装 → 等 11434 起来。"""
     import subprocess, tempfile, os, time
@@ -1109,7 +1157,10 @@ def vlm_ping():
                 return True, 'Ollama 可达，模型 %s 已就绪' % found
             return False, 'Ollama 可达，但未拉取 %s（请执行 ollama pull %s）' % (want, want)
         else:
-            req = urllib.request.Request(_base + '/models', method='GET')
+            # openai 模式的 base_url 已规范化为主机根，正式对话固定拼
+            # /v1/chat/completions；探活也必须拼 /v1/models。旧版请求 /models
+            # 会把可用的云端 VLM 误报成 404，并在 A1 前直接清空画面索引。
+            req = urllib.request.Request(_base + '/v1/models', method='GET')
             if c['api_key']:
                 req.add_header('Authorization', 'Bearer ' + c['api_key'])
             with urllib.request.urlopen(req, timeout=8) as r:

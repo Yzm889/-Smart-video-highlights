@@ -45,7 +45,7 @@ def test_integrity_badge_never_claims_ok_without_evidence():
     assert '_wspSaveVerify(model, false' in s, '失败也要落证据，不能下次又显示已下载'
     assert "st.ready === true && st.selected === m" in s, '仅当前生效模型可用后端就绪检查作为正面证据'
     assert 'asr_model_broken' in s and '_fcRenderModelIssueNotice' in s, '坏模型必须有弹窗'
-    assert '重新下载（续传）' in s, '弹窗要给出可点的解决办法'
+    assert '去下载中心续传' in s, '弹窗只引导到下载中心，不能直接隐式下载'
     assert '点「保存设置」才会生效' in s, '下载 ≠ 设为生效模型，必须说清楚'
     # 不许再出现「有目录就算完整」的写法
     assert '凭目录存在就写「完整无误」' in s  # 约束写进注释，防止后来人改回去
@@ -72,20 +72,18 @@ def test_failure_is_resumable_and_never_says_redo():
 
 
 def test_whisper_dropdown_is_curated_with_recommendation():
-    """主人反馈（2026-11-14）：12 个模型挑花眼、根本不知道下哪个。
-    下拉必须只列常用清单 + 已下载的，且带推荐标注和常驻选型提示。"""
+    """选择框只列已下载；下载框只列常用缺失项，并保留推荐标注。"""
     s = _text(JS)
     h = _text(HTML)
     assert '_WSP_POPULAR' in s, '必须有常用清单，不能把后端全表甩给用户'
-    # 清单外未下载的模型不许再整批列出（old 行为：Object.keys(valid).map 直接全渲染）
     assert "Object.keys(valid).map(" not in s, '下拉不许再按后端全表无脑全渲染'
     assert '清单外未下载的' in s and '不再列出' in s, '精简意图要写进注释防回退'
-    # 推荐标注与选型提示缺一不可
     for tag in ('★推荐 · 中文可用', '仅英文 · 英文片首选'):
         assert tag in s, '下拉要带推荐标注：' + tag
     assert 'wspPickHint' in h and '中文视频选 small' in h, '常驻选型提示要存在'
-    # 当前生效模型兜底显示，不让用户以为配置丢了
-    assert '!order.includes(cur)' in s
+    assert 'id="downloadWhisperPick"' in h, '缺失模型必须有独立下载下拉'
+    assert '!downloaded.includes(cur)' in s, '当前生效且已下载的清单外模型要保留'
+    assert 'valid[k] && !valid[k].downloaded' in s, '下载下拉只能从未下载集合生成'
 
 
 def test_cache_bump_is_paired():

@@ -651,6 +651,13 @@ def dispatch_movie_compose(req, prog):
         adjusted = req.get('items')
         skip = req.get('skip') or []
         user_params = req.get('params') or {}
+        # 人工选画面以 run 目录里的持久化选择为准，不能只信任浏览器提交的坐标。
+        # 未点“人工锁定”的旧客户端/普通数值调整仍走原有通道。
+        if adjusted:
+            import manual_candidates as mc
+            locked = mc.apply_saved_locks(adjusted, mc.load_selections(run_dir))
+            if locked:
+                _log.info('[DIAG] 合成前核验人工锁定：%d 句（以 manual_selections.json 为准）' % locked)
         # v1.4.35：用户未调整（无 items/skip）且 final.mp4 已存在 → 直接复用，不重跑合成。
         # TTS 阶段已自动合成预览成片，此时重跑是纯浪费（几分钟的 ffmpeg）。
         final_path_existing = os.path.join(run_dir, 'final.mp4')

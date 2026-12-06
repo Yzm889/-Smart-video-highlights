@@ -189,24 +189,20 @@ function _fcRenderModelIssueNotice(n, el){
       '<b>出了什么问题</b>：' + why + '。常见于下载中断、镜像返回不完整或手动拷贝模型。<br>'
     + '<b>已下载的部分还在</b>：下载器支持断点续传，<b>不会从头重下</b>。<br>'
     + '<b>按顺序试</b>：<br>'
-    + '① 点下面「重新下载（续传）」——只补缺的部分；<br>'
+    + '① 点下面「去下载中心续传」，再点「继续下载」——只补缺的部分；<br>'
     + '② 反复失败就去「🌐 国内下载镜像」检查代理是否开着，或切直连；<br>'
     + '③ 也可手动把完整模型放进 <code>models/whisper/</code>，回来点「✓ 校验」；<br>'
     + '④ 急着用先换成已就绪的多语言模型 <b>' + _esc(n.used || 'base') + '</b>。';
   const fix = document.getElementById('fcNoticeFix');
   fix.style.display = '';
   fix.className = 'mini-btn primary';
-  fix.textContent = '重新下载（续传）';
-  fix.onclick = async () => {
-    fix.disabled = true;
-    try{
-      _fcNoticeHide();
-      openSettings('secWhisper');
-      const sel = $('setWhisperModel');
-      if(sel && n.model && [...sel.options].some(o => o.value === n.model)) sel.value = n.model;
-      _wspRefreshCards();
-      await _wspStartTask(false);
-    } finally { fix.disabled = false; }
+  fix.textContent = '去下载中心续传';
+  fix.onclick = () => {
+    _fcNoticeHide();
+    openSettings('secWhisper');
+    const sel = $('downloadWhisperPick');
+    if(sel && n.model && [...sel.options].some(o => o.value === n.model)) sel.value = n.model;
+    _wspRefreshCards();
   };
   document.getElementById('fcNoticeMore').onclick = () => { _fcNoticeHide(); openSettings('secWhisper'); };
   document.getElementById('fcNoticeClose').onclick = () => _fcNoticeHide();
@@ -563,13 +559,20 @@ function renderEnv(){
                               : noB('未安装') + gotoBtn('secModelCenter')))) + '</div>');
   }
 
-  // ② 文字大脑：识别本机已装的全部模型（不止当前用的）
+  // ② 文字大脑：云端只查接口；只有本地路线才检查 Ollama 已装模型。
   let txtOk = false;
-  if(L && L.pulling){
+  const cloudLlm = !!(L && L.source === 'cloud');
+  if(L && L.pulling && !cloudLlm){
     rows.push('<div class="env-row"><div class="en-name">文字大脑 ' + (L.pull_model || lm) + '<small>' + (L.pull_msg || '拉取中') + '</small></div>'
       + bar(L.pull_pct || 0, L.pull_mb_done, L.pull_mb_total, L.pull_speed) + '</div>');
   } else if(!L){
     rows.push('<div class="env-row"><div class="en-name">文字大脑<small>写解说稿的核心</small></div>' + chk() + '</div>');
+  } else if(cloudLlm){
+    txtOk = !!L.ready;
+    const sub = txtOk ? '云端模型 · 接口可达，无需安装到 Ollama'
+      : '云端接口未就绪，请检查云端配置、密钥和网络';
+    rows.push('<div class="env-row"><div class="en-name">文字大脑 ' + lm + '<small>' + sub + '</small></div>'
+      + (txtOk ? okB('云端就绪') : noB('云端未就绪') + gotoBtn('secModelCenter')) + '</div>');
   } else {
     txtOk = (L.installed || []).some(m => (m || '').split(':')[0] === lm.split(':')[0]);
     const others = (L.installed || []).filter(m => m && (m.split(':')[0] !== lm.split(':')[0]));
@@ -577,7 +580,7 @@ function renderEnv(){
       ? ('当前 ' + lm + (others.length ? ' · 本机已装 ' + others.length + ' 个模型，可在设置更换' : ''))
       : '本机未装「' + lm + '」，去设置里选型号或拉取';
     rows.push('<div class="env-row"><div class="en-name">文字大脑 ' + lm + '<small>' + sub + '</small></div>'
-      + (txtOk ? okB('就绪') : noB('未就绪') + gotoBtn('secModelCenter')) + '</div>');
+      + (txtOk ? okB('本地就绪') : noB('未就绪') + gotoBtn('secModelCenter')) + '</div>');
     // 模型已在而配置开关没开（EXE 首跑无配置快照）：自动打开，否则生成链路不走本地
     if(txtOk && L.enabled === false && !_envAutoEnabled){
       _envAutoEnabled = true;
@@ -618,7 +621,7 @@ function renderEnv(){
   rows.push('<div class="env-row"><div class="en-name">配音引擎<small>' + ((vc && vc.ready && vc.label) ? vc.label : ((vc && vc.reason) || '检测中')) + '</small></div>'
     + (!A ? chk() : (vc ? (vc.ready ? okB('就绪') : noB('未就绪') + btn('gotoVoice', '去设置 ›', true)) : wB('…'))) + '</div>');
 
-  const coreOk = ollamaUp && txtOk && !!(W && W.ready);
+  const coreOk = (cloudLlm ? txtOk : (ollamaUp && txtOk)) && !!(W && W.ready);
   rows.unshift('<div class="env-row" style="border-color:' + (coreOk ? 'var(--ok)' : 'var(--warn)') + '">'
     + '<div class="en-name" style="font-size:13px">' + (coreOk
       ? '✅ 环境就绪——选片，开始创作'
@@ -1504,7 +1507,8 @@ async function loadAdjustItems(runDir){
     index: it.index, text: it.text || '', audio: it.audio || '',
     audio_text: it.text || '', duration: it.duration || 0,
     video_start: it.video_start || 0, video_end: it.video_end || 0,
-    narr_volume: null, isBroll: false, quote: false
+    audio_offset: 0, orig_volume: 0, narr_volume: null,
+    fade_in: 0, fade_out: 0, isBroll: false, quote: false
   }));
   _vdur = st.video_duration || 0;
   if(st.video_path) _videoFile = runDir.replace(/\\/g, '/') + '/' + st.video_path;
@@ -1513,21 +1517,58 @@ async function loadAdjustItems(runDir){
   const _failMap = {};
   (st.tts_failures || []).forEach(f2 => {
     if(f2 && f2.idx !== undefined && !_failMap[f2.idx]) _failMap[f2.idx] = f2;
-  });  if(_composed){
+  });
+  if(_composed){
+    // 成片清单是删除后的唯一真相：不能再把 tts_state 里已删的原始句合并回来。
+    // source_index 保存原句号，避免删除中间句后“新序号”错配到别人的音频。
     const byIdx = {};
-    _composed.segments.forEach(sg => { byIdx[sg.index] = sg; });
-    _items.forEach(it => {
-      const sg = byIdx[it.index];
-      if(!sg) return;
-      it.video_start = sg.src_start;      // 真剪实际范围（合成端提交的就是它）
-      it.video_end = sg.src_end;
-      it.out_start = sg.out_start;        // 成片坐标（预览/时间轴用）
-      it.out_end = sg.out_end;
-      if(!it.duration) it.duration = sg.duration || 0;
+    _items.forEach(it => { byIdx[it.index] = it; });
+    _items = _composed.segments.map(sg => {
+      const sourceIndex = (sg.source_index !== undefined && sg.source_index !== null)
+        ? +sg.source_index : +sg.index;
+      const old = byIdx[sourceIndex] || {};
+      return {
+        index: sourceIndex,
+        text: old.text !== undefined ? old.text : (sg.text || ''),
+        audio: old.audio || sg.audio || '',
+        audio_text: old.audio_text !== undefined ? old.audio_text : (sg.text || ''),
+        duration: +(sg.duration || old.duration || 0),
+        video_start: sg.src_start !== undefined ? +sg.src_start : +(old.video_start || 0),
+        video_end: sg.src_end !== undefined ? +sg.src_end : +(old.video_end || 0),
+        out_start: +sg.out_start || 0, out_end: +sg.out_end || 0,
+        audio_offset: sg.audio_offset !== undefined ? +sg.audio_offset : +(old.audio_offset || 0),
+        orig_volume: sg.orig_volume !== undefined ? +sg.orig_volume : (old.orig_volume !== undefined ? +old.orig_volume : 0),
+        narr_volume: sg.narr_volume !== undefined ? sg.narr_volume : (old.narr_volume !== undefined ? old.narr_volume : null),
+        fade_in: +(sg.fade_in || old.fade_in || 0), fade_out: +(sg.fade_out || old.fade_out || 0),
+        isBroll: !!sg.isBroll, quote: !!sg.quote
+      };
     });
   } else {
     _items.forEach(it => { delete it.out_start; delete it.out_end; });
   }
+  // 自动窗口单独留底，人工选择刷新后恢复；“保留自动”也能真正退回去。
+  _items.forEach(it => {
+    it._autoVideoStart = it.video_start;
+    it._autoVideoEnd = it.video_end;
+    it.manual_lock = false;
+    it.manual_candidate_id = '';
+    it._manualStatus = '';
+  });
+  const savedManual = st.manual_selections || {};
+  _items.forEach(it => {
+    const sv = savedManual[String(it.index)];
+    if(!sv) return;
+    if(sv.status === 'selected' && +sv.src_end > +sv.src_start){
+      it.video_start = +sv.src_start; it.video_end = +sv.src_end;
+      it.manual_lock = true; it.manual_candidate_id = sv.candidate_id || '';
+      it._manualStatus = 'selected';
+    } else if(sv.status === 'rejected') {
+      it._manualStatus = 'rejected';
+    } else if(sv.status === 'accepted') {
+      it._manualStatus = 'accepted';
+    }
+  });
+  if(st.manual_selection_error) toast(st.manual_selection_error, 'bad');
   _items.forEach(it => {
     const f2 = _failMap[it.index];
     it._ttsFail = f2 ? ((f2.error || '配音失败') + _ttsFailHint(f2.code)) : '';
@@ -1537,6 +1578,8 @@ async function loadAdjustItems(runDir){
   _proxyFile = ''; _stopProxyPoll();
   ensureProxy();
   $('capCount').textContent = '· ' + _items.length + ' 段';
+  $('capCandidates').disabled = !_items.length;
+  renderManualProgress();
   // 【审计修复 b】③ 只在有音频时解锁——skipTts 出稿后没配音不该能合成
   $('tbCompose').disabled = !_items.some(x => (x.audio || '').trim());
   $('stEngine').textContent = _engineSummary();
@@ -1581,7 +1624,428 @@ function _engineSummary(){
   return parts.join(' · ');
 }
 
+/* ── 逐句人工选画面：预览与保存分离，合成时统一应用 ── */
+let _manualPos = -1, _manualData = null, _manualCandidate = null, _manualLimit = 6;
+let _manualRequest = 0, _manualReviewRequest = 0, _manualSyncing = false, _manualSaving = false;
+let _manualMode = 'candidates';
+let _manualReview = {items:[], next_index:null, notice:''};
+function _manualReviewRow(index){
+  return (_manualReview.items || []).find(r => +r.index === +index) || null;
+}
+function _nextReviewPos(excludeIndex){
+  const pending = _items.filter(it => !it.quote && !it._manualStatus && +it.index !== +(excludeIndex === undefined ? -1 : excludeIndex));
+  pending.sort((a, b) => {
+    const ar = _manualReviewRow(a.index), br = _manualReviewRow(b.index);
+    return ((br && br.priority) || 0) - ((ar && ar.priority) || 0) || a.index - b.index;
+  });
+  return pending.length ? _items.indexOf(pending[0]) : -1;
+}
+function renderManualProgress(){
+  const el = $('manualProgress'); if(!el) return;
+  const rows = (_items || []).filter(it => !it.quote);
+  const selected = rows.filter(it => it._manualStatus === 'selected').length;
+  const rejected = rows.filter(it => it._manualStatus === 'rejected').length;
+  const accepted = rows.filter(it => it._manualStatus === 'accepted').length;
+  const done = selected + rejected + accepted, pending = Math.max(0, rows.length - done);
+  el.textContent = rows.length ? ('已校准 ' + done + '/' + rows.length) : '逐句选画面';
+  const entry = $('capCandidates');
+  if(entry) entry.title = selected + ' 句已改选 · ' + accepted + ' 句保留自动 · '
+    + rejected + ' 句都不合适 · ' + pending + ' 句待处理';
+  if($('manualCount')) $('manualCount').textContent = done + ' / ' + rows.length;
+  if($('manualProgressBreakdown')) $('manualProgressBreakdown').textContent = '已改选 ' + selected
+    + ' · 保留自动 ' + accepted + ' · 都不合适 ' + rejected + ' · 待处理 ' + pending;
+  if($('manualProgressFill')) $('manualProgressFill').style.width = (rows.length ? done / rows.length * 100 : 0) + '%';
+  if($('manualReviewSummary')) $('manualReviewSummary').textContent = pending
+    ? '还剩 ' + pending + ' 句 · 保存后自动进入下一句待复核' : '全部句子已处理，可以关闭并合成';
+  if($('manualNextReview')) $('manualNextReview').disabled = pending === 0;
+}
+function _renderManualReviewMeta(){
+  const el = $('manualPriority'); if(!el) return;
+  const it = _items[_manualPos], row = it && _manualReviewRow(it.index);
+  el.className = 'manual-priority';
+  if(!row){ el.textContent = '按顺序复核，所有句子都可以手动打开。'; return; }
+  if(row.priority >= 40) el.classList.add('high');
+  el.textContent = (it._manualStatus ? '本句已处理 · ' : (row.priority >= 40 ? '建议优先复核 · ' : '建议复核 · '))
+    + (row.reasons || []).join('；');
+}
+function _manualStop(){
+  _manualSyncing = false;
+  const v = $('manualVideo'), a = $('manualAudio');
+  if(v) v.pause(); if(a) a.pause();
+}
+async function openManualCandidates(pos){
+  if(!_items.length){ toast('请先打开一个已配音项目', 'warn'); return; }
+  const main = $('pvVideo'); if(main) main.pause();
+  $('manualMask').style.display = 'flex';
+  const token = ++_manualReviewRequest;
+  if($('manualReviewSummary')) $('manualReviewSummary').textContent = '正在准备复核顺序…';
+  try {
+    const r = await fetch('/api/manual_review_summary?run_dir=' + encodeURIComponent(_runDir));
+    const summary = await r.json();
+    if(token !== _manualReviewRequest) return;
+    if(!summary.ok) throw new Error(summary.error || '读取复核顺序失败');
+    _manualReview = summary;
+    // 只读取排序线索；当前编辑状态以已载入项目和用户本轮操作为准。
+  } catch(e){
+    if(token !== _manualReviewRequest) return;
+    _manualReview = {items:[], next_index:null, notice:''};
+    toast(e.message + '，将按原顺序继续', 'warn');
+  }
+  let target = (pos !== undefined && pos >= 0 && pos < _items.length) ? pos : _nextReviewPos();
+  if(target < 0){ target = _sel >= 0 ? _sel : 0; toast('全部句子都已处理，可逐句复查或直接合成', 'ok'); }
+  renderManualProgress();
+  await loadManualSegment(target);
+}
+function closeManualCandidates(){
+  _manualRequest++; _manualReviewRequest++;
+  _manualStop();
+  $('manualMask').style.display = 'none';
+}
+function _manualSeek(){
+  const v = $('manualVideo');
+  if(v && _manualCandidate && v.readyState >= 1){
+    try { v.currentTime = Math.min(_manualCandidate.src_start, Math.max(0, v.duration - .05)); } catch(e){}
+  }
+}
+function _manualInputTime(value){
+  return String(Math.round(Math.max(0, +value || 0) * 1000) / 1000);
+}
+function _setManualMode(mode, reset){
+  _manualMode = mode === 'custom' ? 'custom' : 'candidates';
+  const custom = _manualMode === 'custom';
+  $('manualGrid').style.display = custom ? 'none' : 'grid';
+  $('manualCustom').style.display = custom ? 'flex' : 'none';
+  $('manualOptionsTitle').textContent = custom ? '自由选段' : '预选画面';
+  $('manualExpand').style.display = custom ? 'none' : '';
+  $('manualFree').textContent = custom ? '查看预选' : '源片自由选段';
+  $('manualSelectNext').textContent = custom ? '保存选段并继续' : '选定并继续';
+  if(custom){
+    $('manualCandidateHint').textContent = '整段源片可选 · 精确到 0.1 秒';
+    _renderManualCustom(reset !== false);
+  } else if(_manualData){
+    if(_manualCandidate && _manualCandidate.is_custom){
+      const id = _manualCandidate.id;
+      _manualCandidate = _manualData.candidates.find(c => c.id === id)
+        || _manualData.candidates.find(c => c.is_current) || _manualData.candidates[0] || null;
+    }
+    _renderManualCards(); _manualSeek();
+    $('manualSelectNext').disabled = !_manualCandidate;
+  }
+}
+function _renderManualCustom(reset){
+  if(!_manualData) return;
+  const duration = +_manualData.video_duration || 0;
+  const required = +_manualData.required_duration || .5;
+  ['manualCustomStart', 'manualCustomStartRange', 'manualCustomEnd', 'manualCustomEndRange'].forEach(id => {
+    $(id).max = String(duration);
+  });
+  $('manualCustomHint').textContent = '源片 ' + duration.toFixed(1) + ' 秒 · 当前选段至少 '
+    + required.toFixed(2) + ' 秒（配音 + 0.35 秒余量）';
+  if(reset){
+    const current = _manualData.current_span || [0, required];
+    let start = +((_manualCandidate || {}).src_start);
+    let end = +((_manualCandidate || {}).src_end);
+    if(!Number.isFinite(start)) start = +current[0] || 0;
+    if(!Number.isFinite(end)) end = +current[1] || start + required;
+    start = Math.max(0, Math.min(duration, start));
+    end = Math.max(0, Math.min(duration, end));
+    if(end - start + .001 < required){
+      end = Math.min(duration, start + required);
+      start = Math.max(0, end - required);
+    }
+    $('manualCustomStart').value = _manualInputTime(start);
+    $('manualCustomEnd').value = _manualInputTime(end);
+  }
+  _updateManualCustom('start', false);
+}
+function _updateManualCustom(changed, seek){
+  if(!_manualData || _manualMode !== 'custom') return;
+  const start = Number($('manualCustomStart').value), end = Number($('manualCustomEnd').value);
+  const duration = +_manualData.video_duration || 0, required = +_manualData.required_duration || .5;
+  let error = '';
+  if(!Number.isFinite(start) || !Number.isFinite(end) || !$('manualCustomStart').value || !$('manualCustomEnd').value){
+    error = '请输入有效的入点和出点。';
+  } else if(start < 0 || end > duration + .05){
+    error = '选段不能超出 0–' + duration.toFixed(1) + ' 秒的源片范围。';
+  } else if(end <= start){
+    error = '出点必须晚于入点。';
+  } else if(end - start + .001 < required){
+    error = '当前只有 ' + (end - start).toFixed(2) + ' 秒，至少需要 ' + required.toFixed(2) + ' 秒。';
+  }
+  if(Number.isFinite(start)) $('manualCustomStartRange').value = String(Math.max(0, Math.min(duration, start)));
+  if(Number.isFinite(end)) $('manualCustomEndRange').value = String(Math.max(0, Math.min(duration, end)));
+  $('manualCustomError').textContent = error;
+  $('manualSelectNext').disabled = !!error || _manualSaving;
+  if(error){
+    _manualCandidate = null;
+    $('manualTime').textContent = '选段待调整 / 配音 ' + (+_manualData.audio_duration).toFixed(1) + 's';
+    return;
+  }
+  const vs = Math.round(start * 1000) / 1000, ve = Math.round(Math.min(end, duration) * 1000) / 1000;
+  _manualCandidate = {id:'free-' + Math.round(vs * 1000) + '-' + Math.round(ve * 1000),
+    src_start:vs, src_end:ve, duration:ve - vs, is_custom:true};
+  $('manualTime').textContent = vs.toFixed(1) + '–' + ve.toFixed(1) + 's / 配音 '
+    + (+_manualData.audio_duration).toFixed(1) + 's · 只改本句';
+  if(seek !== false){
+    const v = $('manualVideo');
+    if(v && v.readyState >= 1){
+      try { v.currentTime = changed === 'end' ? Math.max(vs, ve - .2) : vs; } catch(e){}
+    }
+  }
+}
+function _openManualCustom(){
+  if(!_manualData) return;
+  _manualStop(); _setManualMode('custom', true);
+}
+function _manualMarkPoint(which){
+  if(!_manualData || _manualMode !== 'custom') return;
+  const v = $('manualVideo'), value = v && Number.isFinite(v.currentTime) ? v.currentTime : 0;
+  $(which === 'end' ? 'manualCustomEnd' : 'manualCustomStart').value = _manualInputTime(value);
+  _manualStop(); _updateManualCustom(which, true);
+}
+function _manualUpdateSaved(){
+  const el = $('manualSaved'), sv = _manualData && _manualData.selection;
+  el.className = 'manual-saved';
+  if(sv && sv.status === 'selected'){
+    const kind = String(sv.candidate_id || '').startsWith('free-') ? '已自由选段' : '已改选';
+    el.textContent = kind + '：' + (+sv.src_start).toFixed(1) + '–' + (+sv.src_end).toFixed(1) + 's · 合成时锁定';
+    el.classList.add('locked');
+  } else if(sv && sv.status === 'accepted') {
+    el.textContent = '已确认保留自动窗口 · 本句已完成'; el.classList.add('accepted');
+  } else if(sv && sv.status === 'rejected') {
+    el.textContent = '已标记“都不合适” · 暂保留自动窗口'; el.classList.add('rejected');
+  } else el.textContent = '尚未处理 · 当前使用自动窗口';
+  if($('manualUndo')) $('manualUndo').style.display = sv ? '' : 'none';
+  if($('manualAuto')) $('manualAuto').textContent = sv && sv.status === 'accepted' ? '已确认自动 · 继续' : '确认自动并继续';
+}
+function _renderManualCards(){
+  const grid = $('manualGrid');
+  if(!_manualData) return;
+  const savedId = _manualData.selection && _manualData.selection.status === 'selected'
+    ? _manualData.selection.candidate_id : '';
+  if(!$('manualCandidateHint')) return;
+  $('manualCandidateHint').textContent = _manualData.candidates.length + ' 个窗口 · 点击后先试听';
+  if(!_manualData.candidates.length){
+    grid.innerHTML = '<div class="manual-loading">没有可用候选。点“源片自由选段”可直接在整段源片中选择。</div>';
+    return;
+  }
+  const ranked = _manualData.candidates.filter(c => !c.is_current && !c.saved_only)
+    .slice().sort((a,b) => (+b.score || 0) - (+a.score || 0));
+  const bestId = ranked.length && +ranked[0].score > 0 ? ranked[0].id : '';
+  grid.innerHTML = _manualData.candidates.map(c => {
+    const active = _manualCandidate && c.id === _manualCandidate.id ? ' active' : '';
+    const saved = savedId && c.id === savedId ? ' saved' : '';
+    const desc = c.event_chain || c.event || '这个场景没有文字描述，请直接同步试听。';
+    const match = c.match_terms && c.match_terms.length ? '文字命中：' + c.match_terms.join('、')
+      : (c.is_current ? '当前自动窗口' : (c.is_custom ? '人工自由选段' : '无直接文字命中，请以画面为准'));
+    return '<button type="button" class="manual-card' + active + saved + '" data-manual-cid="' + _esc(c.id) + '">'
+      + '<span class="manual-thumb"><img loading="lazy" src="' + _esc(c.thumbnail || '') + '" alt="候选画面缩略图">'
+      + (c.is_current ? '<span class="manual-current">当前自动</span>' : '') + '</span>'
+      + '<span class="manual-card-copy"><span class="manual-card-time">'
+      + (+c.src_start).toFixed(1) + '–' + (+c.src_end).toFixed(1) + 's · ' + (+c.duration).toFixed(1) + ' 秒</span>'
+      + (c.id === bestId ? '<span class="manual-card-best">文字较贴近</span>' : '')
+      + '<span class="manual-card-event">' + _esc(desc) + '</span>'
+      + '<span class="manual-card-match">' + _esc(match) + '</span>'
+      + '<span class="manual-card-loc">' + _esc([c.location, c.characters].filter(Boolean).join(' · ') || '源片候选窗口') + '</span>'
+      + '</span></button>';
+  }).join('');
+  grid.querySelectorAll('[data-manual-cid]').forEach(btn => btn.addEventListener('click', () => {
+    const c = _manualData.candidates.find(x => x.id === btn.dataset.manualCid);
+    if(!c) return;
+    _manualStop(); _manualCandidate = c;
+    _renderManualCards(); _manualSeek(); _manualUpdateSaved();
+    $('manualTime').textContent = (+c.src_start).toFixed(1) + '–' + (+c.src_end).toFixed(1)
+      + 's / 配音 ' + (+_manualData.audio_duration).toFixed(1) + 's';
+    $('manualSelectNext').disabled = false;
+  }));
+  grid.querySelectorAll('.manual-thumb img').forEach(img => img.addEventListener('error', () => {
+    img.parentElement.classList.add('no-img');
+  }, {once:true}));
+}
+async function loadManualSegment(pos, limit){
+  if(pos < 0 || pos >= _items.length) return;
+  const it = _items[pos], token = ++_manualRequest;
+  _manualLimit = Math.max(1, Math.min(12, +(limit || 6)));
+  _manualStop(); _manualPos = pos; _manualData = null; _manualCandidate = null;
+  _setManualMode('candidates');
+  $('manualSegLabel').textContent = '第 ' + (pos + 1) + ' / ' + _items.length + ' 句';
+  $('manualText').textContent = _clean(it.text);
+  $('manualPrev').disabled = pos <= 0; $('manualNext').disabled = pos >= _items.length - 1;
+  $('manualSelectNext').disabled = true; $('manualSaved').textContent = '尚未处理';
+  $('manualUndo').style.display = 'none'; $('manualExpand').disabled = true;
+  $('manualCandidateHint').textContent = '正在读取候选…';
+  $('manualError').style.display = 'none'; $('manualTime').textContent = '读取候选…';
+  $('manualGrid').innerHTML = '<div class="manual-loading">正在准备这句的候选画面…</div>';
+  _renderManualReviewMeta();
+  const audio = $('manualAudio');
+  audio.src = it.audio ? '/media/' + it.audio.replace(/\\/g, '/') : '';
+  try {
+    const r = await fetch('/api/segment_candidates?run_dir=' + encodeURIComponent(_runDir)
+      + '&index=' + encodeURIComponent(it.index) + '&limit=' + _manualLimit);
+    const data = await r.json();
+    if(token !== _manualRequest) return;
+    if(!data.ok) throw new Error(data.error || '读取候选失败');
+    _manualData = data;
+    const video = $('manualVideo'); video.src = data.video_url;
+    const saved = data.selection && data.selection.status === 'selected' ? data.selection : null;
+    _manualCandidate = data.candidates.find(c => saved && c.id === saved.candidate_id)
+      || data.candidates.find(c => c.is_current) || data.candidates[0] || null;
+    const savedCustom = saved && String(saved.candidate_id || '').startsWith('free-');
+    _setManualMode(savedCustom ? 'custom' : 'candidates', true);
+    _manualUpdateSaved(); _renderManualReviewMeta();
+    if(_manualCandidate){
+      $('manualSelectNext').disabled = false;
+      $('manualTime').textContent = (+_manualCandidate.src_start).toFixed(1) + '–'
+        + (+_manualCandidate.src_end).toFixed(1) + 's / 配音 ' + (+data.audio_duration).toFixed(1) + 's'
+        + (savedCustom ? ' · 只改本句' : '');
+      _manualSeek();
+    } else $('manualTime').textContent = '无候选';
+    $('manualFree').disabled = !(+data.video_duration > 0);
+    if(data.warning){ $('manualError').textContent = data.warning; $('manualError').style.display = ''; }
+    $('manualExpand').textContent = _manualLimit >= 12 ? '已扩大候选' : '扩大候选';
+    $('manualExpand').disabled = !!data.warning || _manualLimit >= 12 || data.candidates.length < _manualLimit;
+    $('manualExpand').title = data.warning ? '缺少场景索引，无法增加候选'
+      : (_manualLimit >= 12 ? '当前最多显示 12 个候选' : '手动增加到最多 12 个，不改动自动对齐');
+    renderManualProgress();
+  } catch(e){
+    if(token !== _manualRequest) return;
+    $('manualGrid').innerHTML = '';
+    $('manualCandidateHint').textContent = '候选读取失败';
+    $('manualError').textContent = e.message; $('manualError').style.display = '';
+    $('manualTime').textContent = '读取失败';
+  }
+}
+async function _manualPlay(){
+  const c = _manualCandidate, v = $('manualVideo'), a = $('manualAudio');
+  if(!c || !_manualData) return;
+  _manualStop(); _manualSyncing = true;
+  try {
+    v.currentTime = c.src_start; a.currentTime = 0;
+    const results = await Promise.allSettled([v.play(), a.play()]);
+    if(results.every(x => x.status === 'rejected')) throw new Error('浏览器阻止了播放，请再点一次试听');
+  } catch(e){ _manualStop(); toast(e.message, 'bad'); }
+}
+async function _saveManual(action){
+  if(_manualSaving || !_manualData || _manualPos < 0) return;
+  if((action === 'select' || action === 'custom') && !_manualCandidate){
+    toast(action === 'custom' ? '先把自由选段调整到有效范围' : '先点选一个候选画面', 'warn'); return;
+  }
+  if(action === 'accept' && !_manualData.current_span){ toast('这句没有可确认的自动窗口', 'warn'); return; }
+  const pos = _manualPos, it = _items[pos], data = _manualData, cand = _manualCandidate;
+  _manualSaving = true; $('manualSelectNext').disabled = true;
+  try {
+    const request = {run_dir:_runDir, index:it.index, action:action,
+      candidate_id:action === 'select' ? cand.id : '', candidate_limit:_manualLimit};
+    if(action === 'custom'){ request.src_start = cand.src_start; request.src_end = cand.src_end; }
+    const r = await fetch('/api/manual_selection', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(request)});
+    const out = await r.json(); if(!out.ok) throw new Error(out.error || '保存失败');
+    data.selection = out.selection;
+    if(action === 'select' || action === 'custom'){
+      it.video_start = cand.src_start; it.video_end = cand.src_end;
+      it.manual_lock = true; it.manual_candidate_id = cand.id; it._manualStatus = 'selected';
+    } else {
+      it.video_start = it._autoVideoStart; it.video_end = it._autoVideoEnd;
+      it.manual_lock = false; it.manual_candidate_id = '';
+      it._manualStatus = action === 'reject' ? 'rejected' : (action === 'accept' ? 'accepted' : '');
+    }
+    const review = _manualReviewRow(it.index);
+    if(review){ review.status = it._manualStatus || 'pending'; review.needs_review = !it._manualStatus; }
+    _relayout(); renderCaps(); ensureNarrElements(); renderTimeline(); renderManualProgress();
+    if(action === 'auto'){
+      _manualCandidate = data.candidates.find(c => c.is_current) || data.candidates[0] || null;
+      _setManualMode('candidates');
+    }
+    _manualUpdateSaved(); _renderManualReviewMeta();
+    if(action !== 'auto'){
+      const next = _nextReviewPos();
+      if(next >= 0) await loadManualSegment(next, 6);
+      else { closeManualCandidates(); toast('全部句子已处理，点「合成」生成最终成片', 'ok'); }
+    }
+  } catch(e){
+    $('manualError').textContent = e.message; $('manualError').style.display = '';
+    $('manualSelectNext').disabled = false;
+  } finally { _manualSaving = false; }
+}
+$('capCandidates').addEventListener('click', () => openManualCandidates());
+$('manualClose').addEventListener('click', closeManualCandidates);
+$('manualMask').addEventListener('click', e => { if(e.target === $('manualMask')) closeManualCandidates(); });
+$('manualPrev').addEventListener('click', () => loadManualSegment(_manualPos - 1));
+$('manualNext').addEventListener('click', () => loadManualSegment(_manualPos + 1));
+$('manualNextReview').addEventListener('click', () => {
+  const it = _items[_manualPos], next = _nextReviewPos(it && it.index);
+  if(next >= 0) loadManualSegment(next); else toast('没有其他待复核句', 'ok');
+});
+$('manualExpand').addEventListener('click', () => loadManualSegment(_manualPos, 12));
+$('manualSync').addEventListener('click', _manualPlay);
+$('manualSelectNext').addEventListener('click', () => _saveManual(_manualMode === 'custom' ? 'custom' : 'select'));
+$('manualReject').addEventListener('click', _openManualCustom);
+$('manualRejectConfirm').addEventListener('click', () => _saveManual('reject'));
+$('manualFree').addEventListener('click', () => _setManualMode(_manualMode === 'custom' ? 'candidates' : 'custom', true));
+$('manualBackCandidates').addEventListener('click', () => _setManualMode('candidates'));
+$('manualMarkIn').addEventListener('click', () => _manualMarkPoint('start'));
+$('manualMarkOut').addEventListener('click', () => _manualMarkPoint('end'));
+$('manualAuto').addEventListener('click', () => _saveManual('accept'));
+$('manualUndo').addEventListener('click', () => _saveManual('auto'));
+['manualCustomStart', 'manualCustomEnd'].forEach(id => $(id).addEventListener('change', () => {
+  _manualStop(); _updateManualCustom(id === 'manualCustomEnd' ? 'end' : 'start', true);
+}));
+[['manualCustomStartRange', 'manualCustomStart', 'start'],
+ ['manualCustomEndRange', 'manualCustomEnd', 'end']].forEach(([range, number, which]) => {
+  $(range).addEventListener('input', () => {
+    $(number).value = $(range).value;
+    _manualStop(); _updateManualCustom(which, true);
+  });
+});
+document.querySelectorAll('[data-manual-trim]').forEach(btn => btn.addEventListener('click', () => {
+  if(!_manualData || _manualMode !== 'custom') return;
+  const which = btn.dataset.manualTrim, id = which === 'end' ? 'manualCustomEnd' : 'manualCustomStart';
+  const duration = +_manualData.video_duration || 0;
+  const value = Math.max(0, Math.min(duration, (Number($(id).value) || 0) + (+btn.dataset.manualDelta || 0)));
+  $(id).value = _manualInputTime(value);
+  _manualStop(); _updateManualCustom(which, true);
+}));
+$('manualVideo').addEventListener('loadedmetadata', _manualSeek);
+$('manualVideo').addEventListener('pause', () => { const a = $('manualAudio'); if(a) a.pause(); });
+$('manualVideo').addEventListener('timeupdate', () => {
+  const v = $('manualVideo'), a = $('manualAudio'), c = _manualCandidate;
+  if($('manualCustomPlayhead')) $('manualCustomPlayhead').textContent = '播放点 ' + (+v.currentTime || 0).toFixed(1) + 's';
+  if(!_manualSyncing || !c) return;
+  if(v.currentTime >= c.src_end - .035 || a.ended){ _manualStop(); return; }
+  const offset = Math.max(0, v.currentTime - c.src_start);
+  if(!a.paused && Math.abs(a.currentTime - offset) > .45){ try { a.currentTime = offset; } catch(e){} }
+});
+document.addEventListener('keydown', e => {
+  if($('manualMask').style.display === 'none') return;
+  if(e.key === 'Escape'){ e.preventDefault(); closeManualCandidates(); }
+  else if(e.key === 'ArrowLeft' && !e.target.closest('input,textarea')){ e.preventDefault(); loadManualSegment(_manualPos - 1); }
+  else if(e.key === 'ArrowRight' && !e.target.closest('input,textarea')){ e.preventDefault(); loadManualSegment(_manualPos + 1); }
+}, true);
+
 /* ── 字幕面板（左） ── */
+function _refreshEditorStructure(){
+  // 增删/撤销后只走这一个出口：片段数组、三轨、字幕数、检查器不得各自留旧状态。
+  _relayout();
+  Object.keys(_narrEls || {}).forEach(k => {
+    const a = _narrEls[k];
+    try { a.pause(); a.remove(); } catch(e){}
+  });
+  _narrEls = {};
+  _curSeg = -1;
+  renderCaps(); ensureNarrElements(); renderTimeline(); renderInspector(_sel);
+  $('capCount').textContent = '· ' + _items.length + ' 段';
+  $('capCandidates').disabled = !_items.length;
+  $('tbCompose').disabled = !_items.some(x => (x.audio || '').trim() && !x._skip);
+  renderManualProgress();
+}
+function _deleteItemAt(i){
+  if(i < 0 || i >= _items.length) return;
+  _pushUndo();
+  _items.splice(i, 1);
+  _sel = -1;
+  _refreshEditorStructure();
+  scheduleStatus();
+}
 function renderCaps(){
   const list = $('capList');
   if(!_items.length){
@@ -1606,6 +2070,8 @@ function renderCaps(){
           : '')
       + '>' + (it._ttsFail ? '⚠ ' : '') + _fmt(vs) + '</span>'
       + '<textarea rows="2" data-edit="' + i + '">' + _esc(_clean(it.text)) + '</textarea>'
+      + (it._manualStatus ? '<span class="cap-manual ' + it._manualStatus + '">'
+          + (it._manualStatus === 'selected' ? '已选' : (it._manualStatus === 'accepted' ? '自动✓' : '待换')) + '</span>' : '')
       + '<button class="cap-del" data-del="' + i + '" title="删除此段">✕</button></div></div>';
   }).join('');
   list.querySelectorAll('.cap-row').forEach(row => {
@@ -1631,13 +2097,7 @@ function renderCaps(){
     });
   });
   list.querySelectorAll('[data-del]').forEach(b => {
-    b.addEventListener('click', () => {
-      const i = parseInt(b.dataset.del, 10);
-      _pushUndo();
-      _items.splice(i, 1);
-      _sel = -1;
-      renderCaps(); ensureNarrElements(); renderTimeline();
-    });
+    b.addEventListener('click', () => _deleteItemAt(parseInt(b.dataset.del, 10)));
   });
 }
 let _statusTimer = null;
@@ -1657,8 +2117,8 @@ function selectSeg(i){
   if(!it) return;
   document.querySelectorAll('.cap-row').forEach((r, k) =>
     r.classList.toggle('sel', k === i));
-  document.querySelectorAll('.tl-block').forEach((b, k) =>
-    b.classList.toggle('sel', k === i));
+  document.querySelectorAll('.tl-block').forEach(b =>
+    b.classList.toggle('sel', parseInt(b.dataset.i, 10) === i));
   // 成片模式按成片坐标定位预览；源片模式按源片坐标
   seekTo(_outMode() && it.out_start !== undefined ? it.out_start : (it.video_start || 0));
   renderInspector(i);
@@ -1696,8 +2156,9 @@ function renderInspector(i){
       + '<div class="ins-row"><label>画面范围（秒，源片坐标）</label><div class="ins-pair">'
       + '<input type="number" id="inVs" value="' + (+it.video_start).toFixed(1) + '" step="0.5">'
       + '<input type="number" id="inVe" value="' + (+(it.video_end||0)).toFixed(1) + '" step="0.5"></div></div>'
-      + '<div class="ins-row"><label>段长 / 配音（不足会红，合成端自动钳回）</label>'
+      + '<div class="ins-row"><label>段长 / 配音（人工锁定窗口不会被自动钳回）</label>'
       + '<span class="rv" id="inLenNote"></span></div>'
+      + '<button class="ins-quote-btn manual-ins-btn" id="inManualPick">为这句选画面 · 默认 6 个，可手动扩大</button>'
       + '<button class="ins-quote-btn" id="inQuoteToggle">🎬 设为原声引用（保留原声，不配解说）</button>';
   }
   const bind = (id, fn) => { const el = $(id); if(el) el.addEventListener('input', () => fn(parseFloat(el.value))); };
@@ -1712,7 +2173,13 @@ function renderInspector(i){
   bind('inNv', v => { it.narr_volume = v; const s = $('inNvV'); if(s) s.textContent = v + '%';
     const el = document.getElementById('narr-' + i); if(el){ try { el.volume = Math.max(0, Math.min(1, v/100)); } catch(e){} } });
   bind('inOv', v => { it.orig_volume = v; const s = $('inOvV'); if(s) s.textContent = v + '%'; });
+  const _manualEdited = () => {
+    const had = !!it.manual_lock || !!it._manualStatus;
+    it.manual_lock = false; it.manual_candidate_id = ''; it._manualStatus = '';
+    if(had){ renderCaps(); renderManualProgress(); }
+  };
   bind('inVs', v => {
+    _manualEdited();
     // 起点右移不得把段压到配音以下（主人红线：段长 ≥ 配音）
     const minLen = Math.max(0.5, (it.duration || 0) + 0.3);
     it.video_start = Math.max(0, v);
@@ -1723,6 +2190,7 @@ function renderInspector(i){
     _relayout(); renderTimeline(); _lenNote();
   });
   bind('inVe', v => {
+    _manualEdited();
     const minLen = Math.max(0.5, (it.duration || 0) + 0.3);
     it.video_end = Math.max(v, it.video_start + minLen);
     const el = $('inVe'); if(el) el.value = (+it.video_end).toFixed(1);
@@ -1730,6 +2198,8 @@ function renderInspector(i){
   });
   bind('inText', v => { it.text = v; renderCaps(); });
   _lenNote();
+  const mp = $('inManualPick');
+  if(mp) mp.addEventListener('click', () => openManualCandidates(i));
   const qt = $('inQuoteToggle');
   if(qt) qt.addEventListener('click', () => {
     _pushUndo();
@@ -1741,6 +2211,32 @@ function renderInspector(i){
 /* ── 时间轴 ── */
 const TL_COLORS = ['#569cd6','#c586c0','#ce9178','#dcdcaa','#4ec9b0','#9cdcfe','#f48771','#6a9955'];
 let _pxPerSec = 12;   // 缩放：4~80
+function _tlGeometry(it, total, kind){
+  // 三条轨共用同一个片段坐标：视频/原声覆盖整个窗口，配音只占实际有声部分。
+  let start, end;
+  if(_outMode()){
+    start = (it.out_start !== undefined) ? +it.out_start : +(it.video_start || 0);
+    end = (it.out_end !== undefined) ? +it.out_end : start + Math.max(0.1, +(it.video_end || 0) - +(it.video_start || 0));
+  } else {
+    start = +(it.video_start || 0);
+    end = +(it.video_end || 0);
+  }
+  start = Math.max(0, Math.min(total, isFinite(start) ? start : 0));
+  end = Math.max(start + 0.1, isFinite(end) ? end : start + 0.1);
+  if(kind === 'narr'){
+    start = Math.max(0, Math.min(total, start + +(it.audio_offset || 0)));
+    const voiceDur = Math.max(0.1, +(it.duration || 0) || (end - start));
+    end = start + voiceDur;
+  }
+  return {start: start, end: end,
+    left: start / total * 100,
+    width: Math.max(0.1, Math.min(end, total) - start) / total * 100};
+}
+function _tlPlace(el, g){
+  if(!el) return;
+  el.style.left = g.left + '%';
+  el.style.width = g.width + '%';
+}
 function renderTimeline(){
   const inner = $('tlInner');
   const total = Math.max(10, Math.ceil(_tlTotal()));
@@ -1753,38 +2249,36 @@ function renderTimeline(){
     ruler += '<span style="left:' + (t / total * 100) + '%">' + _fmt(t) + '</span>';
   }
   $('tlRuler').innerHTML = ruler;
-  // 【v1.4.46 成片模式】色块按成片累计坐标排布（每段一块，段长=下一次合成的近似
-  // 预览，拖拽后 _relayout 重排）；无 composed 时回落源片绝对时间（旧任务兼容）。
-  let html = '';
+  let videoHtml = '', origHtml = '', narrHtml = '';
   _items.forEach((it, i) => {
-    let left, w;
-    if(_outMode()){
-      const o0 = (it.out_start !== undefined) ? it.out_start : (it.video_start || 0);
-      const od = Math.max(0.1, (it.out_end !== undefined ? it.out_end : o0 + 0.1) - o0);
-      left = o0 / total * 100;
-      w = Math.min(od, Math.max(0.1, total - o0)) / total * 100;
-    } else {
-      const vs = Math.max(0, it.video_start || 0);
-      const vd = Math.max(0.1, (it.video_end || 0) - vs);
-      left = vs / total * 100;
-      w = Math.min(vd, total - vs) / total * 100;
-    }
+    const g = _tlGeometry(it, total, 'video');
     // 主人红线（v1.4.44）：段长必须 ≥ 配音时长——短了红框警示（合成端也会钳回）
     const short = (!it.quote && !it._skip
       && ((it.video_end || 0) - (it.video_start || 0)) < ((it.duration || 0) + 0.3 - 0.01));
     const cls = (it.quote ? ' quote' : '') + (it._skip ? ' skip' : '')
       + (short ? ' short' : '') + (i === _sel ? ' sel' : '');
     const tip = _esc(_clean(it.text).slice(0, 60)) || (it.quote ? '原声引用' : '');
-    html += '<div class="tl-block' + cls + '" data-i="' + i + '" title="' + tip + '" style="left:' + left + '%;width:'
-      + w + '%;background:' + (it.quote ? '#10b981' : TL_COLORS[i % TL_COLORS.length]) + '">'
+    const label = (it.quote ? '原声' : '#' + (i + 1));
+    videoHtml += '<div class="tl-block tl-video-block' + cls + '" data-kind="video" data-i="' + i + '" title="' + tip + '" style="left:' + g.left + '%;width:'
+      + g.width + '%;background:' + (it.quote ? '#10b981' : TL_COLORS[i % TL_COLORS.length]) + '">'
       + '<i class="tl-h hL" data-h="L"></i><i class="tl-h hR" data-h="R"></i>'
-      + '<span>' + (it.quote ? '原声' : '#' + (i + 1)) + '</span>'
-      + '<canvas class="tl-wave" data-wv="' + i + '"></canvas>'
-      + '</div>';
+      + '<span>V1 · ' + label + '</span></div>';
+    origHtml += '<div class="tl-block tl-audio-block tl-orig-block' + cls + '" data-kind="original" data-i="' + i + '" title="A1 原片声音 · ' + tip + '" style="left:'
+      + g.left + '%;width:' + g.width + '%"><span>A1 · ' + label + '</span></div>';
+    if(!it.quote && it.audio){
+      const ng = _tlGeometry(it, total, 'narr');
+      narrHtml += '<div class="tl-block tl-audio-block tl-narr-block' + cls + '" data-kind="narration" data-i="' + i + '" title="A2 解说配音 · ' + tip + '" style="left:'
+        + ng.left + '%;width:' + ng.width + '%"><span>A2 · ' + label + ' · ' + (+((it.duration || 0))).toFixed(1) + 's</span>'
+        + '<canvas class="tl-wave" data-wv="' + i + '"></canvas></div>';
+    }
   });
-  $('tlTrack').innerHTML = html;
-  $('tlTrack').querySelectorAll('.tl-block').forEach(b => {
+  $('tlTrack').innerHTML = videoHtml;
+  $('tlOrigTrack').innerHTML = origHtml;
+  $('tlNarrTrack').innerHTML = narrHtml;
+  inner.querySelectorAll('.tl-block').forEach(b => {
     b.addEventListener('click', () => selectSeg(parseInt(b.dataset.i, 10)));
+  });
+  $('tlTrack').querySelectorAll('.tl-block').forEach(b => {
     b.addEventListener('contextmenu', e => {
       e.preventDefault();
       selectSeg(parseInt(b.dataset.i, 10));
@@ -1838,7 +2332,7 @@ function renderTimeline(){
       _redoStack = [];
     }
     const dt = (e.clientX - drag.x0) / _pxPerSec;
-    const total = _tlTotal();
+    const total = Math.max(10, Math.ceil(_tlTotal()));
     const srcBound = Math.max(10, _vdur || 0);   // 源片坐标钳制界（拖拽改的是 src 范围）
     // 主人红线：段长下限 = 配音时长 + 0.3s 气口（低于即被钳回，成片端同样钳）
     const minLen = Math.max(0.5, (it.duration || 0) + 0.3);
@@ -1855,16 +2349,12 @@ function renderTimeline(){
       it.video_start = ns;
       it.video_end = Math.round((ns + vd) * 10) / 10;
     }
-    const vs = it.video_start, vd = Math.max(0.1, it.video_end - vs);
-    if(_outMode()){
-      _relayout();
-      const o0 = it.out_start || 0, od = Math.max(0.1, (it.out_end || 0) - o0);
-      b.style.left = (o0 / total * 100) + '%';
-      b.style.width = (Math.min(od, Math.max(0.1, total - o0)) / total * 100) + '%';
-    } else {
-      b.style.left = (vs / total * 100) + '%';
-      b.style.width = (Math.min(vd, total - vs) / total * 100) + '%';
-    }
+    if(_outMode()) _relayout();
+    _tlPlace(b, _tlGeometry(it, total, 'video'));
+    _tlPlace($('tlOrigTrack').querySelector('.tl-block[data-i="' + drag.i + '"]'),
+      _tlGeometry(it, total, 'video'));
+    _tlPlace($('tlNarrTrack').querySelector('.tl-block[data-i="' + drag.i + '"]'),
+      _tlGeometry(it, total, 'narr'));
   });
   window.addEventListener('mouseup', () => {
     if(!drag) return;
@@ -2014,7 +2504,7 @@ async function splitSegAtPlayhead(i){
 /* ── 色块内配音波形（/api/audio_peaks，懒加载缓存） ── */
 let _wavesDrawn = {};
 function _drawWaves(){
-  $('tlTrack').querySelectorAll('canvas.tl-wave').forEach(cv => {
+  $('tlNarrTrack').querySelectorAll('canvas.tl-wave').forEach(cv => {
     const i = parseInt(cv.dataset.wv, 10);
     const it = _items[i];
     if(!it || it.quote || !it.audio) { cv.style.display = 'none'; return; }
@@ -2029,7 +2519,7 @@ function _drawWaves(){
       .then(r => r.json()).then(d => {
         if(d && d.peaks){
           _items.forEach(x => { if(x.audio === it.audio) x._peaks = d.peaks; });
-          $('tlTrack').querySelectorAll('canvas[data-wv]').forEach(c2 => {
+          $('tlNarrTrack').querySelectorAll('canvas[data-wv]').forEach(c2 => {
             const j = parseInt(c2.dataset.wv, 10);
             if(_items[j] && _items[j].audio === it.audio) _paintWave(c2, d.peaks);
           });
@@ -2225,6 +2715,7 @@ function toggleNarrTrack(){
   _items.forEach((it, i) => applyNarrVolume(i));
   const el = _narrElFor(_curSeg);
   if(el) el.muted = !_narrOn;
+  $('tlNarrTrack').classList.toggle('muted', !_narrOn);
   refreshMenus();
 }
 function toggleOrigTrack(){
@@ -2234,6 +2725,7 @@ function toggleOrigTrack(){
   setBtnIcon('tbOrig', 'i-volume', _origOn ? '原声轨' : '原声轨✕');
   const v = $('pvVideo');
   if(v) v.muted = !_origOn;
+  $('tlOrigTrack').classList.toggle('muted', !_origOn);
   refreshMenus();
 }
 $('tbNarr').addEventListener('click', toggleNarrTrack);
@@ -2246,13 +2738,14 @@ function undoAdjust(){
   _redoStack.push(JSON.stringify(_items));
   _items = JSON.parse(_undoStack.pop());
   _sel = -1;
-  renderCaps(); ensureNarrElements(); renderTimeline();
+  _refreshEditorStructure();
 }
 function redoAdjust(){
   if(!_redoStack.length) return;
   _undoStack.push(JSON.stringify(_items));
   _items = JSON.parse(_redoStack.pop());
-  renderCaps(); ensureNarrElements(); renderTimeline();
+  _sel = -1;
+  _refreshEditorStructure();
 }
 
 /* ── 加字幕 / 删除 ── */
@@ -2280,18 +2773,13 @@ function addCaptionAtPlayhead(){
   _items.splice(pos, 0, {index: maxIdx + 1, text: '', audio: '', audio_text: '', duration: 0,
     video_start: ns, video_end: ne,
     narr_volume: null, isBroll: false, quote: false});
-  _relayout();
-  renderCaps(); ensureNarrElements(); renderTimeline();
+  _refreshEditorStructure();
   selectSeg(pos);
   const ta = document.querySelector('[data-edit="' + pos + '"]');
   if(ta){ ta.focus(); }
 }
 function delSelected(){
-  if(_sel < 0 || _sel >= _items.length) return;
-  _pushUndo();
-  _items.splice(_sel, 1);
-  _sel = -1;
-  renderCaps(); ensureNarrElements(); renderTimeline();
+  _deleteItemAt(_sel);
 }
 
 /* ── 键盘 ── */
@@ -3027,10 +3515,8 @@ setModeActive('local');
 function openSettings(sec){
   $('settingsMask').style.display = 'flex';
   if(sec === 'secVoice') showSettingsPane('voice');
-  else if(sec === 'secModelCenter') showSettingsPane('models');
-  // v1.4.65：Whisper 台词模型也在「模型中心」那一栏，切过去才滚得到；
-  // 否则弹窗停在「配音·音色」，用户点了「去设置」却看不到要改的那个下拉。
-  else if(sec === 'secWhisper') showSettingsPane('models');
+  else if(sec === 'secModelCenter' || sec === 'secWhisperInstalled') showSettingsPane('models');
+  else if(sec === 'secWhisper' || sec === 'secDownloadCenter' || sec === 'secTts2Models') showSettingsPane('downloads');
   if(sec){
     setTimeout(() => {
       const el = $(sec);
@@ -3278,26 +3764,35 @@ function _wspShowIssue(model, reason){
 function _wspRefreshCards(s){
   if(s) _wspLastStatus = s;
   const sel = $('setWhisperModel');
+  const dlSel = $('downloadWhisperPick');
   const m = sel ? sel.value : '';
-  if(!m) return;
+  const dlModel = dlSel ? dlSel.value : '';
   const st = _wspLastStatus || {};
   const dl = _wspDownloaded(st, m);
-  const rec = _wspVerify[m];
+  const rec = m ? _wspVerify[m] : null;
+  const dlRec = dlModel ? _wspVerify[dlModel] : null;
   const modelEl = $('wspDlModel');
-  if(modelEl) modelEl.textContent = '选中模型：' + m;
-  const needResume = !!(rec && rec.ok === false && dl);
-  if(st.downloading) _wspSetBadge('wspDlBadge', '下载中 ' + (st.download_pct || 0) + '%', 'wait');
+  if(modelEl) modelEl.textContent = '选中模型：' + (dlModel || '—');
+  const needResume = !!(dlModel && ((dlRec && dlRec.ok === false)
+    || (st.download_ok === false && st.download_model === dlModel)));
+  if(!dlModel) _wspSetBadge('wspDlBadge', '全部已下载', 'ok');
+  else if(st.downloading) _wspSetBadge('wspDlBadge', '下载中 ' + (st.download_pct || 0) + '%', 'wait');
   else if(needResume) _wspSetBadge('wspDlBadge', '需续传', 'bad');
-  else _wspSetBadge('wspDlBadge', dl ? '已下载' : '未下载', dl ? 'ok' : 'wait');
+  else _wspSetBadge('wspDlBadge', '未下载', 'wait');
   const btn = $('btnWhisperDl');
-  if(btn) btn.innerHTML = needResume
-    ? '<svg class="ic"><use href="#i-download"/></svg>继续下载（续传）'
-    : (dl ? '<svg class="ic"><use href="#i-download"/></svg>校验 / 续传'
-          : '<svg class="ic"><use href="#i-download"/></svg>下载选中模型');
+  if(btn){
+    btn.innerHTML = needResume
+      ? '<svg class="ic"><use href="#i-download"/></svg>继续下载（续传）'
+      : '<svg class="ic"><use href="#i-download"/></svg>下载选中模型';
+    btn.disabled = !dlModel || !!st.downloading;
+  }
   const hint = $('wspVerifyHint');
-  if(!dl){
+  if(!m){
     _wspSetBadge('wspVerifyBadge', '未下载', 'wait');
-    if(hint) hint.textContent = '这个模型还没下载：先在左边格子点下载，完成后回来校验。';
+    if(hint) hint.textContent = '暂无已下载模型：请到「下载中心」手动下载，完成后回到这里校验。';
+  } else if(!dl){
+    _wspSetBadge('wspVerifyBadge', '未下载', 'wait');
+    if(hint) hint.textContent = '这个模型还没下载：请到「下载中心」下载，完成后回来校验。';
   } else if(rec && rec.ok === true){
     _wspSetBadge('wspVerifyBadge', '完整无误', 'ok');
     if(hint) hint.textContent = '已通过加载校验（' + new Date(rec.ts).toLocaleString()
@@ -3305,11 +3800,10 @@ function _wspRefreshCards(s){
   } else if(rec && rec.ok === false){
     _wspSetBadge('wspVerifyBadge', '模型有误', 'bad');
     if(hint) hint.textContent = '上次校验/下载未通过：' + (rec.msg || '文件不完整')
-      + '。已下部分保留，点「继续下载（续传）」即可，不会从头重下。';
+      + '。已下部分保留，请到「下载中心」续传，不会从头重下。';
     _wspShowIssue(m, rec.msg);
   } else if(st.ready === true && st.selected === m){
-    // 后端 whisper_model_ready() 对「当前生效模型」做过真实文件检查（权重+配置齐全），
-    // 这算正面证据，可以直接给结论；其余模型没这个检查，不许跟着沾光。
+    // 后端只对当前生效模型做过真实文件检查，其他模型不能跟着写成已校验。
     _wspSetBadge('wspVerifyBadge', '完整无误', 'ok');
     if(hint) hint.textContent = '后端已确认权重与配置齐全（当前生效模型）。换模型后记得选中并「保存设置」才会生效。';
     _wspSaveVerify(m, true, '后端就绪检查通过');
@@ -3320,10 +3814,17 @@ function _wspRefreshCards(s){
 }
 
 async function _wspStartTask(verifyOnly){
-  const model = $('setWhisperModel').value;
+  const pick = verifyOnly ? $('setWhisperModel') : $('downloadWhisperPick');
+  const model = pick ? pick.value : '';
   const stEl = $('whisperDlStatus');
+  if(!model){
+    const msg = verifyOnly ? '暂无可校验的已下载模型' : '没有待下载的 Whisper 模型';
+    if(verifyOnly && $('wspVerifyHint')) $('wspVerifyHint').textContent = msg;
+    else stEl.textContent = msg;
+    return;
+  }
   if(verifyOnly && !_wspDownloaded(_wspLastStatus, model)){
-    stEl.textContent = '这个模型还没下载：先在左边格子点下载，完成后再校验。';
+    if($('wspVerifyHint')) $('wspVerifyHint').textContent = '这个模型还没下载：请到「下载中心」手动下载，完成后再校验。';
     _wspSetBadge('wspVerifyBadge', '未下载', 'wait');
     return;
   }
@@ -3403,7 +3904,7 @@ let _wspEnOnly = {};        // 模型 → 是否英文专用（后端 whisper_is
 let _wspSuggest = 'base';   // 后端推荐的多语言替代（已下载的优先）
 
 /* 常用清单（主人反馈 2026-11-14：12 个模型挑花眼、不知道下哪个）——
-   下拉只列这几个，按推荐度排序；清单外未下载的不显示，
+   下载下拉只列这几个，按推荐度排序；清单外未下载的不再列出，
    但后端 _WHISPER_KNOWN 全表保留：手动放置的模型照样能被识别、出现在「已下载」区。 */
 const _WSP_POPULAR = [
   {k: 'small',           tag: '★推荐 · 中文可用'},
@@ -3417,29 +3918,40 @@ function _wspPopIdx(k){ return _WSP_POPULAR.findIndex(m => m.k === k); }
 function renderWhisperOptions(){
   return fetch('/api/whisper/status').then(r => r.json()).then(s => {
     const sel = $('setWhisperModel');
-    if(!sel) return;
+    const dlSel = $('downloadWhisperPick');
+    if(!sel || !dlSel) return;
     const valid = s.valid_models || {};
     _wspEnOnly = {};
     Object.keys(valid).forEach(k => { if(valid[k] && valid[k].en_only) _wspEnOnly[k] = 1; });
     _wspSuggest = s.suggest_multilingual || 'base';
-    // 只显示：已下载的（按推荐度排前）+ 清单里未下载的前几个推荐 + 当前生效模型兜底。
-    // 清单外且未下载的（tiny / distil-small / large-v2 / distil-medium / large / distil-large-v2）不再列出。
+    const rank = k => (_wspPopIdx(k) < 0 ? 999 : _wspPopIdx(k));
+    // 模型中心：只列已下载项，包括常用清单之外、由用户手动放置的模型。
     const downloaded = Object.keys(valid).filter(k => valid[k] && valid[k].downloaded)
-      .sort((a, b) => _wspPopIdx(a) - _wspPopIdx(b));
-    const popUndl = _WSP_POPULAR.map(m => m.k).filter(k => valid[k] && !valid[k].downloaded);
-    const order = downloaded.concat(popUndl);
+      .sort((a, b) => rank(a) - rank(b));
     const cur = s.selected || '';
-    if(cur && valid[cur] && !order.includes(cur)) order.push(cur);   // 当前生效模型不在清单也必须显示，否则用户以为配置丢了
-    sel.innerHTML = order.map(k => {
-      const dl = !!(valid[k] && valid[k].downloaded);
+    if(cur && valid[cur] && valid[cur].downloaded && !downloaded.includes(cur)) downloaded.push(cur);
+    sel.innerHTML = downloaded.length ? downloaded.map(k => {
       const pop = _WSP_POPULAR.find(m => m.k === k);
       const tag = pop ? (' · ' + pop.tag) : (_wspEnOnly[k] ? ' · 仅英文' : '');
-      return '<option value="' + k + '"' + (dl ? ' data-dl="1"' : '') + '>'
-        + k + (dl ? ' ✓' : '（未下载）') + tag + '</option>';
-    }).join('');
-    // 回显「当前真正生效的模型」：旧实现无条件选 large-v3（只要它下载过），
-    // 于是下拉显示的和实际在跑的模型不是一个，用户以为换了其实没换。
+      return '<option value="' + _esc(k) + '" data-dl="1">' + _esc(k) + ' ✓' + _esc(tag) + '</option>';
+    }).join('') : '<option value="">暂无已下载模型，请到下载中心下载</option>';
+    sel.disabled = !downloaded.length;
     if(cur && [...sel.options].some(o => o.value === cur)) sel.value = cur;
+    if($('btnWhisperVerify')) $('btnWhisperVerify').disabled = !downloaded.length;
+
+    // 下载中心：只列常用清单里的缺失项；下载中型号保留，避免轮询时消失。
+    const previous = dlSel.value || '';
+    const missing = _WSP_POPULAR.map(m => m.k).filter(k => valid[k] && !valid[k].downloaded);
+    if(s.download_model && valid[s.download_model] && !valid[s.download_model].downloaded
+      && !missing.includes(s.download_model)) missing.push(s.download_model);
+    dlSel.innerHTML = missing.length ? missing.map(k => {
+      const pop = _WSP_POPULAR.find(m => m.k === k);
+      return '<option value="' + _esc(k) + '">' + _esc(k)
+        + (pop ? ' · ' + _esc(pop.tag) : '') + '</option>';
+    }).join('') : '<option value="">全部已下载</option>';
+    dlSel.disabled = !missing.length;
+    if(previous && missing.includes(previous)) dlSel.value = previous;
+    else if(s.download_model && missing.includes(s.download_model)) dlSel.value = s.download_model;
     _whisperLangHint();
     _wspRefreshCards(s);
   }).catch(() => {});
@@ -3461,6 +3973,7 @@ if($('setWhisperModel')) $('setWhisperModel').addEventListener('change', () => {
   _whisperLangHint();
   _wspRefreshCards();          // 选完立刻给「完整无误 / 模型有误 / 待校验」结论
 });
+if($('downloadWhisperPick')) $('downloadWhisperPick').addEventListener('change', () => _wspRefreshCards());
 
 /* ── 设置：模型中心（与网页版同一份候选目录） ── */
 const LOCAL_MODEL_CATALOG = [
@@ -3475,21 +3988,60 @@ const VLM_MODEL_CATALOG = [
   {tag: 'minicpm-v4.5',  label: 'MiniCPM-V 4.5', size: '≈6.1GB'},
   {tag: 'qwen3-vl:8b',   label: 'qwen3-vl:8b',     size: '≈6.1GB'}
 ];
+function _sameModel(a, b){
+  const norm = n => String(n || '').trim().toLowerCase().replace(/:latest$/, '');
+  return !!norm(a) && norm(a) === norm(b);
+}
+function _modelInstalled(installed, tag){
+  return (installed || []).some(n => _sameModel(n, tag));
+}
+/* 模型中心只负责切换：严格按完整模型名判断已安装，不能再按 qwen3 前缀
+   把同家族的其他规格误判成已装。目录外的本机模型也保留在选择列表里。 */
 function _fillModelPick(sel, catalog, current, installed, pulling){
-  const names = installed || [];
+  if(!sel) return;
+  const names = (installed || []).filter(Boolean);
   const opts = [];
   catalog.forEach(m => {
-    const inst = names.some(n => (n || '').split(':')[0] === m.tag.split(':')[0]);
-    opts.push('<option value="' + m.tag + '"' + (m.tag === current ? ' selected' : '') + '>'
-      + m.label + (inst ? '（已装）' : '（' + m.size + '）') + '</option>');
+    if(!_modelInstalled(names, m.tag)) return;
+    opts.push('<option value="' + _esc(m.tag) + '">' + m.label + '（已装）</option>');
   });
   names.forEach(n => {
-    if(!catalog.some(m => m.tag.split(':')[0] === (n || '').split(':')[0]) && n !== current){
-      opts.push('<option value="' + _esc(n) + '"' + (n === current ? ' selected' : '') + '>' + _esc(n) + '（已装）</option>');
+    if(!catalog.some(m => _sameModel(m.tag, n))){
+      opts.push('<option value="' + _esc(n) + '">' + _esc(n) + '（已装）</option>');
     }
   });
-  sel.innerHTML = opts.join('');
+  if(!opts.length){
+    sel.innerHTML = '<option value="">暂无已安装模型，请到下载中心下载</option>';
+    sel.value = '';
+    sel.disabled = true;
+  } else {
+    sel.innerHTML = opts.join('');
+    sel.disabled = false;
+    const hit = current && [...sel.options].find(o => _sameModel(o.value, current));
+    if(hit) sel.value = hit.value;
+  }
   sel.dataset.pulling = pulling ? '1' : '';
+}
+/* 下载中心与模型中心使用不同下拉：这里只列目录中的缺失项。
+   刷新时保留用户已选值和正在下载项，避免进度轮询把选择跳回首项。 */
+function _fillDownloadPick(sel, catalog, installed, pulling, pullModel){
+  if(!sel) return;
+  const previous = sel.value || '';
+  const missing = catalog.filter(m => !_modelInstalled(installed, m.tag)
+    || (pulling && _sameModel(m.tag, pullModel)));
+  if(!missing.length){
+    sel.innerHTML = '<option value="">全部已下载</option>';
+    sel.value = '';
+    sel.disabled = true;
+    return false;
+  }
+  sel.innerHTML = missing.map(m => '<option value="' + _esc(m.tag) + '">'
+    + m.label + '（' + m.size + '）' + ((pulling && _sameModel(m.tag, pullModel)) ? ' · 下载中' : '')
+    + '</option>').join('');
+  sel.disabled = false;
+  if(previous && missing.some(m => _sameModel(m.tag, previous))) sel.value = previous;
+  else if(pullModel && missing.some(m => _sameModel(m.tag, pullModel))) sel.value = pullModel;
+  return true;
 }
 function _pullBar(wrapId, fillId, metaId, active, pct, done, total, speed){
   const wrap = $(wrapId);
@@ -3497,45 +4049,45 @@ function _pullBar(wrapId, fillId, metaId, active, pct, done, total, speed){
   if(!active){ wrap.style.display = 'none'; return; }
   wrap.style.display = 'block';
   $(fillId).style.width = (pct || 0) + '%';
-  let meta = (pct || 0) + '%';
-  if(done !== undefined && done !== null && total) meta = done + 'MB / ' + total + 'MB · ' + (pct || 0) + '%';
-  if(speed) meta += ' · ' + speed;
-  $(metaId).textContent = meta;
+  $(metaId).textContent = _progressMeta(pct, done, total, speed, '', '下载进度');
 }
 async function fillModelCenter(){
   try {
-    // 【实测踩中】本地填充不许等在慢速的 vlm 探测后面（vlm/status 可达 10s+）——
-    // 两个探测并行，各自的行各自落地
+    // 本地与看图探测并行；两边都只更新自己的模型/下载下拉，绝不互相触发下载。
     const jobL = _envGet('/api/local/status').then(L => {
       if(!L) return;
       _fillModelPick($('setLocalPick'), LOCAL_MODEL_CATALOG, L.model || 'qwen3:8b', L.installed, L.pulling);
+      const hasMissing = _fillDownloadPick($('downloadLocalPick'), LOCAL_MODEL_CATALOG, L.installed, L.pulling, L.pull_model);
       _pullBar('localPullWrap', 'localPullFill', 'localPullMeta', L.pulling, L.pull_pct, L.pull_mb_done, L.pull_mb_total, L.pull_speed);
       $('ollamaState').textContent = L.ollama_running ? '✓ 运行中'
         : (L.ollama_installed ? '已安装·未运行（点右侧启动）' : '未安装（首次约 1.5GB 下载）');
-      $('mcHint').textContent = L.pulling
-        ? ('拉取中 ' + (L.pull_model || '') + ' ' + (L.pull_pct || 0) + '%…')
-        : '选已安装的立即生效；选未安装的会自动开始拉取';
+      $('mcHint').textContent = '只列已安装模型；切换不会触发下载。';
+      $('downloadLocalStatus').textContent = L.pulling
+        ? '正在下载 ' + (L.pull_model || '') + '，可留在本页查看进度。'
+        : (hasMissing ? '选择缺失型号后，必须点击「下载选中」才会开始。' : '目录中的文字模型已全部下载。');
+      $('btnPullLocal').disabled = !!L.pulling || !hasMissing;
     });
     const jobV = _envGet('/api/vlm/status').then(V => {
       if(!V) return;
       _fillModelPick($('setVlmPick'), VLM_MODEL_CATALOG, V.model || 'minicpm-v4.5', V.installed, V.pulling);
-      // 【不再假装已选】未启用时下拉首项给「（未启用）」并选中它。
-      // 以前默认显示「MiniCPM-V 4.5（已装）」，看着像已经在用，实际 enabled=false。
+      const hasMissing = _fillDownloadPick($('downloadVlmPick'), VLM_MODEL_CATALOG, V.installed, V.pulling, V.pull_model);
+      // 未启用只增加一个空状态，不混入任何未安装型号。
       if(!V.enabled){
         const sel = $('setVlmPick');
         const o = document.createElement('option');
         o.value = ''; o.textContent = '（未启用 · 选一个即生效）';
         sel.insertBefore(o, sel.firstChild);
         sel.value = '';
-        $('mcHint').textContent = '看图模型当前未启用；上面选一个已装模型会立即启用';
-      } else if(!$('mcHint').textContent){
-        $('mcHint').textContent = '当前看图模型：' + (V.model || '');
+        $('mcHint').textContent = '只列已安装模型；切换不会触发下载。看图模型当前未启用。';
       }
       _pullBar('vlmPullWrap', 'vlmPullFill', 'vlmPullMeta', V.pulling, V.pull_pct, V.pull_mb_done, V.pull_mb_total, V.pull_speed);
+      $('downloadVlmStatus').textContent = V.pulling
+        ? '正在下载 ' + (V.pull_model || '') + '，可留在本页查看进度。'
+        : (hasMissing ? '选择缺失型号后，必须点击「下载选中」才会开始。' : '目录中的看图模型已全部下载。');
+      $('btnPullVlm').disabled = !!V.pulling || !hasMissing;
     });
     const jobT = _envGet('/api/tts2/model/status').then(S => {
-      if(!S) return;
-      _renderTts2ModelCards(S);
+      if(S) _renderTts2ModelCards(S);
     });
     await Promise.all([jobL, jobV, jobT]);
   } catch(e){ /* 静默，下次刷新 */ }
@@ -3549,12 +4101,16 @@ let _tts2DlHandle = null;
 let _tts2TaskStart = 0;          // 点击/接上任务的时间，用来算「已耗时 / 预计剩余」
 let _tts2Failed = null;          // {engine, op}：失败后按钮改「继续（续传）」，别让人以为要重下
 function _renderTts2ModelCards(S){
-  const map = {qwen3tts: ['tts2BadgeQwen', 'tts2LabelQwen', 'btnTts2DlQwen'],
-               indextts2: ['tts2BadgeIdx', 'tts2LabelIdx', 'btnTts2DlIdx']};
+  const map = {qwen3tts: ['tts2BadgeQwen', 'tts2LabelQwen', 'btnTts2DlQwen', 'tts2RowQwen'],
+               indextts2: ['tts2BadgeIdx', 'tts2LabelIdx', 'btnTts2DlIdx', 'tts2RowIdx']};
   const running = !!S.running;
+  const readyNames = [];
   Object.keys(map).forEach(eng => {
     const st = (S.engines || {})[eng] || {};
     const badge = $(map[eng][0]), label = $(map[eng][1]), btn = $(map[eng][2]);
+    const row = $(map[eng][3]);
+    if(row) row.style.display = (!st.ready || (running && S.engine === eng)) ? '' : 'none';
+    if(st.ready) readyNames.push(st.label || (eng === 'qwen3tts' ? 'Qwen3-TTS' : 'IndexTTS2'));
     if(!badge || !label || !btn) return;
     let badgeCls, badgeText, btnText, btnOn = true, act = 'download';
     const installing = st.env_installable;
@@ -3594,6 +4150,9 @@ function _renderTts2ModelCards(S){
     }
     label.textContent = (st.label || '') + '（' + (st.size_hint || '') + '）' + suffix;
   });
+  const installedList = $('tts2InstalledList');
+  if(installedList) installedList.textContent = readyNames.length
+    ? readyNames.map(n => '✓ ' + n).join('　·　') : '暂无已就绪的配音模型';
   const barWrap = $('tts2PullWrap');
   if(barWrap){
     barWrap.style.display = running ? '' : 'none';
@@ -3700,17 +4259,21 @@ $('secTts2Models').addEventListener('click', async ev => {
   }
 });
 $('btnPullLocal').addEventListener('click', async () => {
-  const m = $('setLocalPick').value;
+  const m = $('downloadLocalPick').value;
+  if(!m){ toast('没有待下载的文字模型'); return; }
   const r = await fetch('/api/local/pull', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({model: m})}).then(x => x.json()).catch(() => null);
-  toast(r && r.ok ? ('开始拉取 ' + m) : ('拉取失败：' + ((r && (r.error || r.message)) || '未知')));
+  toast(r && r.ok ? ('开始下载 ' + m) : ('下载失败：' + ((r && (r.error || r.message)) || '未知')));
   fillModelCenter();
 });
 $('btnPullVlm').addEventListener('click', async () => {
-  const m = $('setVlmPick').value;
+  const m = $('downloadVlmPick').value;
+  if(!m){ toast('没有待下载的看图模型'); return; }
   const r = await fetch('/api/vlm/pull', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({model: m})}).then(x => x.json()).catch(() => null);
-  toast(r && r.ok ? ('开始拉取 ' + m) : ('拉取失败：' + ((r && (r.error || r.message)) || '未知')));
+  toast(r && r.ok ? ('开始下载 ' + m) : ('下载失败：' + ((r && (r.error || r.message)) || '未知')));
   fillModelCenter();
 });
+$('btnGoDownloads').addEventListener('click', () => showSettingsPane('downloads'));
+$('btnGoModels').addEventListener('click', () => showSettingsPane('models'));
 $('btnOllamaSetup').addEventListener('click', async () => {
   const b = $('btnOllamaSetup');
   b.disabled = true;
@@ -3718,27 +4281,22 @@ $('btnOllamaSetup').addEventListener('click', async () => {
   toast('Ollama 处理中，状态会自动刷新');
   setTimeout(() => { b.disabled = false; fillModelCenter(); refreshEnv(); }, 2500);
 });
-// 两个下拉：选择即保存；未安装自动拉取（与网页版 pickLocalModel 语义一致）
+// 模型中心只切换已安装项：保存配置与下载动作完全分离。
 $('setLocalPick').addEventListener('change', async () => {
   const m = $('setLocalPick').value;
-  const L = _envData.local;
-  const installed = ((L && L.installed) || []).some(n => (n || '').split(':')[0] === m.split(':')[0]);
+  if(!m) return;
   await fetch('/api/ai/config', {method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({local: {enabled: true, model: m}})});
-  toast('文字模型已切换为 ' + m + (installed ? '' : '，开始自动拉取…'));
-  if(!installed){ $('btnPullLocal').click(); }
-  else { refreshEnv(); fillModelCenter(); }
+  toast('文字模型已切换为 ' + m + '（未触发下载）');
+  refreshEnv(); fillModelCenter();
 });
 $('setVlmPick').addEventListener('change', async () => {
   const m = $('setVlmPick').value;
   if(!m) return;                 // 选「（未启用）」不写配置
-  const V = _envData.vlm;
-  const installed = ((V && V.installed) || []).some(n => (n || '').split(':')[0] === m.split(':')[0]);
   await fetch('/api/ai/config', {method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({vlm: {enabled: true, mode: 'ollama', base_url: 'http://localhost:11434/v1', model: m}})});
-  toast('看图模型已切换为 ' + m + (installed ? '' : '，开始自动拉取…'));
-  if(!installed){ $('btnPullVlm').click(); }
-  else { refreshEnv(); fillModelCenter(); }
+  toast('看图模型已切换为 ' + m + '（未触发下载）');
+  refreshEnv(); fillModelCenter();
 });
 /* ── 硬件一键配置：按显存推荐四件套，配音引擎不抢现成的 ── */
 let _hwRec = null;
@@ -3787,17 +4345,18 @@ $('btnHwApply').addEventListener('click', async () => {
     const r = await fetch('/api/ai/config', {method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify(payload)}).then(x => x.json());
     if(!r.ok) throw new Error(r.error || '保存失败');
-    // 未安装的自动开始拉取（进度条已有）
+    // 只汇总缺失项，绝不在这里隐式调用任何下载接口。
+    const missing = [];
     const L = _envData.local;
-    const localInstalled = ((L && L.installed) || []).some(n => (n || '').split(':')[0] === (rec.text || '').split(':')[0]);
-    if(!localInstalled){ fetch('/api/local/pull', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({model: rec.text})}); }
+    if(rec.text && !_modelInstalled((L && L.installed) || [], rec.text)) missing.push(rec.text);
     const V = _envData.vlm;
-    const vlmInstalled = ((V && V.installed) || []).some(n => (n || '').split(':')[0] === (rec.vlm || '').split(':')[0]);
-    if(rec.vlm && !vlmInstalled){ fetch('/api/vlm/pull', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({model: rec.vlm})}); }
+    if(rec.vlm && !_modelInstalled((V && V.installed) || [], rec.vlm)) missing.push(rec.vlm);
     const W = _envData.wsp;
-    if(W && !W.ready && W.selected !== rec.whisper){ fetch('/api/whisper/download', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({model: rec.whisper})}); }
-    toast('✅ 已按本机配置（' + (rec.text || '') + ' 等），缺的模型开始自动拉取', 'ok');
+    if(rec.whisper && W && !_wspDownloaded(W, rec.whisper)) missing.push(rec.whisper);
+    toast('✅ 推荐配置已保存' + (missing.length
+      ? '；待下载：' + missing.join('、') + '。请在下载中心手动点击下载' : '，无需下载'), 'ok');
     fillModelCenter(); refreshEnv();
+    if(missing.length) showSettingsPane('downloads');
     _hwRec = null; b.textContent = '按本机一键配置';
   } catch(e){ toast('应用失败：' + e.message, 'bad'); }
   b.disabled = false;
@@ -3863,7 +4422,7 @@ function renderTtsInstalls(v){
   const _lead = _usable
     ? ('✅ 现在就能配音：「自动」模式会用已装的 ' + 'IndexTTS2'
        + '（整片同一把嗓子）。')
-    : 'IndexTTS 未装：到下方「模型中心」装 IndexTTS2 即可（推荐；装好后自动克隆优先）。';
+    : 'IndexTTS 未装：到「下载中心」手动下载 IndexTTS2（装好后自动克隆优先）。';
   box.innerHTML = '<div class="set-row"><span class="env-badge '
       + (_usable ? 'ok' : 'bad') + '" style="flex:none">' + (_usable ? '可配音' : '待安装')
       + '</span><span class="hint" style="flex:1">' + _lead + '</span></div>'
@@ -3876,15 +4435,15 @@ function renderTtsInstalls(v){
       + '</div>').join('')
     + _vramRow(st)
     + '<div class="hint">引擎资产在 ' + _esc(st.dir || '本机用户数据目录')
-    + '，升级成品不会丢失。显示「未装」缺的是权重或运行环境：到「模型中心」的'
-    + '「配音模型权重与环境」区，Qwen3-TTS 可一键安装（权重 + 运行环境），'
+    + '，升级成品不会丢失。显示「未装」缺的是权重或运行环境：到「下载中心」的'
+    + '「配音模型权重与环境」区手动操作，Qwen3-TTS 可安装权重与运行环境，'
     + 'IndexTTS-2 权重可下载、运行环境请按 README 手动装。</div>';
 }
-/* 引导闭环：voice 页「未装」徽标 → 一键跳到模型中心的配音权重区（v1.4.78） */
+/* 引导闭环：voice 页「未装」徽标 → 下载中心的配音权重区。 */
 $('ttsInstalls').addEventListener('click', ev => {
   const b = ev.target.closest('[data-go-tts2]');
   if(!b) return;
-  showSettingsPane('models');
+  showSettingsPane('downloads');
   const sec = $('secTts2Models');
   if(sec) sec.scrollIntoView({behavior: 'smooth', block: 'start'});
 });
@@ -4509,7 +5068,8 @@ async function _composeAfterBurnChoice(){
     if(it._skip){ skip.push(it.index); return; }
     items.push({index: it.index, text: it.text, audio: it.audio,
       video_start: it.video_start, video_end: it.video_end,
-      audio_offset: 0, orig_volume: (it.orig_volume !== undefined ? it.orig_volume : 0),
+      manual_lock: !!it.manual_lock, manual_candidate_id: it.manual_candidate_id || '',
+      audio_offset: (it.audio_offset || 0), orig_volume: (it.orig_volume !== undefined ? it.orig_volume : 0),
       narr_volume: (it.narr_volume !== undefined ? it.narr_volume : null),
       fade_in: (it.fade_in || 0), fade_out: (it.fade_out || 0),
       isBroll: false, quote: !!it.quote});
@@ -4534,7 +5094,10 @@ async function _composeAfterBurnChoice(){
       if(it) it.audio_text = c.text;
     }
     setStatus('合成中…');
-    const body = { run_dir: _runDir, items: items, skip: skip, params: _advParams() };
+    const composeParams = _advParams();
+    composeParams.originalMuted = !_origOn;
+    composeParams.narrationMuted = !_narrOn;
+    const body = { run_dir: _runDir, items: items, skip: skip, params: composeParams };
     if(_music && $('npBgm').checked){
       body.music = _musicPayload();   // 配乐在合成时落盘
     }

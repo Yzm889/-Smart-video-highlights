@@ -273,6 +273,12 @@ class Handler(BaseHTTPRequestHandler):
         每个任务拥有独立的 run_dir（OUTDIR/runid-时间戳），产物互不干扰；并把 runid 绑定到
         任务线程的 TLS，使 ffmpeg_run 能注册进程并响应「取消」。
         并发上限见 _TASK_SEM：拿不到名额直接拒绝（do_POST 会把这句原样显示给用户）。"""
+        # 用户明确要求：出稿及其他后台启动按钮都自动唤起 Ollama。
+        # 这里只启动服务，绝不安装程序或拉模型；后台发起避免拖住 HTTP 响应。
+        try:
+            _w.ensure_ollama_service_async()
+        except Exception:
+            pass
         # 非阻塞取名额：满了就加入排队队列，前面的跑完自动开始下一个
         if not _w._TASK_SEM.acquire(blocking=False):
             # 加入排队队列
@@ -322,6 +328,12 @@ class Handler(BaseHTTPRequestHandler):
                 prog = _ProgProxy(prog)
                 _w.PROGRESS[runid] = prog  # PROGRESS也指向proxy，前端轮询能看到更新
                 try:
+                    # 出稿点击后给服务一个就绪窗口，避免本地模型在 11434 尚未监听时
+                    # 抢先请求。服务已运行或未安装都会立即返回，不触发安装/下载。
+                    try:
+                        _w.ensure_ollama_service(wait=True, timeout=30)
+                    except Exception:
+                        pass
                     fn(req, prog)
                     # 成功收尾才署名：失败的视频不会流出去，也就没有署名义务
                     # （各 dispatch_* 自己吞异常，失败态只能靠 prog['error'] 判断）
@@ -626,6 +638,13 @@ class Handler(BaseHTTPRequestHandler):
             resp = {'ok': True, 'run_dir': run_dir_name, 'tts_list': tts_list,
                     'video_duration': video_dur, 'video_path': os.path.basename(state['video_path']),
                     'tts_failures': state.get('tts_failures') or []}
+            # 人工选画面随项目恢复：刷新或重开桌面后，锁定窗口继续进入下一次合成。
+            try:
+                import manual_candidates as _mc
+                resp['manual_selections'] = _mc.load_selections(run_dir).get('items') or {}
+            except Exception as _me:
+                resp['manual_selections'] = {}
+                resp['manual_selection_error'] = str(_me)[:160]
             # 【v1.4.45】成片时间轴：compose 落盘的 composed_plan.json（每段在成片上的
             # out_start/out_end + 源片 src_start/src_end + 配音时长）。没有就缺省——
             # 前端回落源片坐标演算（兼容旧任务）。
@@ -1187,13 +1206,18 @@ class Handler(BaseHTTPRequestHandler):
         return st
 
     def _get_local_status(self):
+        _llm_cfg = _w.local_llm_cfg()
         ok, msg = (_w.local_llm_ping() if _w.local_llm_enabled() else (False, '本地模型未启用'))
         # 真实推理探针：/models 通 ≠ 能出字。模型起不来时这里会直接给出原因，
         # 用户在跑 20 分钟视频之前就能看到，不用等整程卡死才发现。
         # 【实测踩中】推理探针冷启动要先把权重灌进显存（可达 25s），同步等它
         # 会让 /api/local/status 超过前端 15s 超时 → 模型中心下拉全空。
         # 改为后台探测 + 状态缓存：本接口 0 等待，结果就绪后自然刷新。
-        if _w.LOCAL_PULL['running']:
+        # 云端状态卡只探接口：首页每 15 秒轮询，不能再后台发起付费生成。
+        if _llm_cfg.get('source') == 'cloud':
+            infer_ok = bool(ok)
+            infer_msg = '云端接口可达；状态巡检不触发推理' if ok else msg
+        elif _w.LOCAL_PULL['running']:
             infer_ok, infer_msg = True, '拉取中，跳过推理探针'
         else:
             _st = self._local_infer_probe_async()
@@ -1202,7 +1226,8 @@ class Handler(BaseHTTPRequestHandler):
         _ost = _w.ollama_service_state()
         _oi = _w.OLLAMA_INSTALL
         self._send(200, json.dumps({'ok': True, 'enabled': _w.local_llm_enabled(), 'ready': bool(ok),
-                                    'message': msg, 'model': _w.local_llm_cfg()['model'],
+                                    'message': msg, 'model': _llm_cfg['model'],
+                                    'source': _llm_cfg.get('source', 'local'),
                                     'infer_ok': bool(infer_ok), 'infer_msg': infer_msg,
                                     'installed': _w._installed_local_models(),
                                     'pulling': _w.LOCAL_PULL['running'], 'pull_model': _w.LOCAL_PULL['model'],
@@ -2223,6 +2248,215 @@ class Handler(BaseHTTPRequestHandler):
                                     'segments': segs, 'scenes': cand}).encode('utf-8'),
                    'application/json')
 
+    def _manual_context(self, run_name):
+        """一次读取人工校准所需状态；摘要与单句候选共用同一组时间事实。"""
+        import manual_candidates as mc
+        run_dir = _w._safe_dir(_w.OUTDIR, run_name)
+        state_path = os.path.join(run_dir, 'tts_state.json')
+        if not os.path.isfile(state_path):
+            raise mc.SelectionError('tts_state.json 不存在')
+        with open(state_path, encoding='utf-8') as f:
+            state = json.load(f)
+        narr = state.get('narr') or []
+
+        def load(name, default):
+            path = os.path.join(run_dir, name)
+            if not os.path.isfile(path):
+                return default
+            try:
+                with open(path, encoding='utf-8') as f:
+                    return json.load(f)
+            except Exception:
+                return default
+
+        plan = load('composed_plan.json', {}) or {}
+        plan_rows = plan.get('segments') or []
+        segs = state.get('segs') or []
+        narr_map = state.get('narr_map') or []
+        facts = []
+        for index in range(len(narr)):
+            plan_row = next((r for r in plan_rows if int(r.get('index', -1)) == index), None)
+            current = None
+            audio_duration = 0.0
+            if plan_row:
+                current = (float(plan_row.get('src_start', 0) or 0),
+                           float(plan_row.get('src_end', 0) or 0))
+                audio_duration = float(plan_row.get('duration', 0) or 0)
+            if current is None and narr_map and len(narr_map) == len(segs):
+                spans = [segs[k] for k, beat in enumerate(narr_map) if int(beat) == index]
+                if spans:
+                    current = (min(float(s[0]) for s in spans), max(float(s[1]) for s in spans))
+            if current is None and index < len(segs):
+                current = (float(segs[index][0]), float(segs[index][1]))
+            if audio_duration <= 0:
+                for raw_idx, clip in state.get('tts_results') or []:
+                    if int(raw_idx) != index:
+                        continue
+                    path = str(clip or '')
+                    if path and not os.path.isabs(path):
+                        candidate = os.path.join(_w.OUTDIR, path)
+                        path = candidate if os.path.isfile(candidate) else os.path.join(run_dir, os.path.basename(path))
+                    audio_duration = float(_w.probe_audio_len(path) or 0.0)
+                    break
+            facts.append({'index': index, 'current': current, 'audio_duration': audio_duration})
+
+        video_path = str(state.get('video_path') or '')
+        return {
+            'run_dir': run_dir, 'state': state, 'narr': narr, 'plan': plan,
+            'scenes': load('scene_descs.json', []) or [],
+            'scene_story': load('scene_story.json', {}) or state.get('scene_story') or {},
+            'asr': state.get('asr') or [], 'facts': facts,
+            'video_path': video_path,
+            'video_duration': float(_w.probe_audio_len(video_path) or 0.0),
+        }
+
+    def _segment_candidate_payload(self, run_name, index, limit=6):
+        """读取一句的当前窗口、配音长度和人工候选；不触发模型或重渲。"""
+        import manual_candidates as mc
+        from urllib.parse import quote
+        ctx = self._manual_context(run_name)
+        narr = ctx['narr']
+        if index < 0 or index >= len(narr):
+            raise mc.SelectionError('句号越界')
+        fact = ctx['facts'][index]
+        current = fact['current']
+        audio_duration = fact['audio_duration']
+        candidates = mc.build_candidates(
+            ctx['state'], ctx['scenes'], index, audio_duration, current_span=current,
+            video_duration=ctx['video_duration'], limit=limit,
+            scene_story=ctx['scene_story'], asr=ctx['asr'])
+        selections = mc.load_selections(ctx['run_dir'])
+        saved = (selections.get('items') or {}).get(str(index))
+        if saved and saved.get('status') == 'selected' and not any(
+                c['id'] == saved.get('candidate_id') for c in candidates):
+            is_custom = str(saved.get('candidate_id') or '').startswith('free-')
+            saved_row = {
+                'id': saved.get('candidate_id'), 'scene_index': -1,
+                'src_start': saved['src_start'], 'src_end': saved['src_end'],
+                'duration': round(saved['src_end'] - saved['src_start'], 3),
+                'preview_at': round((saved['src_start'] + saved['src_end']) / 2.0, 3),
+                'location': '', 'characters': '',
+                'event': '已保存的源片自由选段' if is_custom else '已保存的人工选择',
+                'event_chain': '', 'asr': '', 'is_current': False,
+                'is_custom': is_custom, 'score': 0, 'match_terms': [], 'saved_only': True,
+            }
+            candidates = ([saved_row] + candidates)[:max(1, min(12, int(limit)))]
+        for cand in candidates:
+            cand['thumbnail'] = '/api/video_frame?run_dir=%s&time=%.3f' % (
+                quote(run_name, safe=''), cand['preview_at'])
+        return {
+            'ok': True, 'run_dir': run_name, 'index': index,
+            'text': narr[index], 'audio_duration': round(audio_duration, 3),
+            'required_duration': round(max(0.5, audio_duration + 0.35), 3),
+            'current_span': list(current) if current else None,
+            'candidates': candidates, 'selection': saved, 'candidate_limit': limit,
+            'progress': mc.selection_progress(selections, len(narr)),
+            'video_url': '/media/%s/%s' % (quote(run_name, safe='/'), quote(os.path.basename(ctx['video_path']))),
+            'video_duration': round(ctx['video_duration'], 3),
+            'warning': '' if ctx['scenes'] else '这个任务没有场景索引，不能扩展预选；仍可使用源片自由选段。',
+        }
+
+    def _get_segment_candidates(self):
+        try:
+            q = _w.parse_qs(_w.urlparse(self.path).query)
+            run = (q.get('run_dir') or [''])[0]
+            index = int((q.get('index') or ['-1'])[0])
+            limit = max(1, min(12, int((q.get('limit') or ['6'])[0])))
+            if not run:
+                raise ValueError('缺少 run_dir')
+            payload = self._segment_candidate_payload(run, index, limit)
+            self._send(200, json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+                       'application/json; charset=utf-8')
+        except Exception as exc:
+            self._send(200, json.dumps({'ok': False, 'error': str(exc)[:240]},
+                                       ensure_ascii=False).encode('utf-8'),
+                       'application/json; charset=utf-8')
+
+    def _manual_review_summary_payload(self, run_name):
+        """只读生成校准队列；每次打开时重算，关闭后继续仍取磁盘最新状态。"""
+        import manual_candidates as mc
+        ctx = self._manual_context(run_name)
+        selections = mc.load_selections(ctx['run_dir'])
+        saved_items = selections.get('items') or {}
+        rows = []
+        for fact in ctx['facts']:
+            index = fact['index']
+            candidates = mc.build_candidates(
+                ctx['state'], ctx['scenes'], index, fact['audio_duration'],
+                current_span=fact['current'], video_duration=ctx['video_duration'], limit=4,
+                scene_story=ctx['scene_story'], asr=ctx['asr'])
+            aligned = (ctx['state'].get('scene_alignment') or {}).get(str(index)) or []
+            priority, reasons = mc.review_priority(candidates, len(aligned), bool(ctx['scenes']))
+            saved = saved_items.get(str(index))
+            status = (saved or {}).get('status') or 'pending'
+            rows.append({
+                'index': index, 'status': status, 'priority': priority,
+                'needs_review': status not in ('selected', 'rejected', 'accepted'),
+                'reasons': reasons, 'candidate_count': len(candidates),
+            })
+        pending = sorted((r for r in rows if r['needs_review']),
+                         key=lambda r: (-r['priority'], r['index']))
+        return {
+            'ok': True, 'run_dir': run_name, 'items': rows,
+            'progress': mc.selection_progress(selections, len(ctx['narr'])),
+            'next_index': pending[0]['index'] if pending else None,
+            'notice': '复核顺序来自候选数量、文字命中和自动对齐线索，不是模型置信度。',
+        }
+
+    def _get_manual_review_summary(self):
+        try:
+            q = _w.parse_qs(_w.urlparse(self.path).query)
+            run = (q.get('run_dir') or [''])[0]
+            if not run:
+                raise ValueError('缺少 run_dir')
+            payload = self._manual_review_summary_payload(run)
+            self._send(200, json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+                       'application/json; charset=utf-8')
+        except Exception as exc:
+            self._send(200, json.dumps({'ok': False, 'error': str(exc)[:240]},
+                                       ensure_ascii=False).encode('utf-8'),
+                       'application/json; charset=utf-8')
+
+    def _post_manual_selection(self):
+        try:
+            body = self._read_json(int(self.headers.get('Content-Length', 0)), max_len=64 * 1024) or {}
+            run = str(body.get('run_dir') or '')
+            index = int(body.get('index', -1))
+            action = str(body.get('action') or '')
+            if not run:
+                raise ValueError('缺少 run_dir')
+            run_dir = _w._safe_dir(_w.OUTDIR, run)
+            import manual_candidates as mc
+            with open(os.path.join(run_dir, 'tts_state.json'), encoding='utf-8') as f:
+                state = json.load(f)
+            narration_count = len(state.get('narr') or [])
+            if not 0 <= index < narration_count:
+                raise mc.SelectionError('句号超出当前解说范围')
+            candidate = None
+            if action == 'select':
+                candidate_limit = max(6, min(12, int(body.get('candidate_limit', 6))))
+                payload = self._segment_candidate_payload(run, index, candidate_limit)
+                candidate = next((c for c in payload['candidates']
+                                  if c['id'] == str(body.get('candidate_id') or '')), None)
+                if candidate is None:
+                    raise mc.SelectionError('候选已变化，请刷新后重新选择')
+            elif action == 'custom':
+                # 自由选段不依赖候选 ID 或场景索引；只使用服务端读到的真实时间事实。
+                ctx = self._manual_context(run)
+                fact = ctx['facts'][index]
+                candidate = mc.build_custom_candidate(
+                    body.get('src_start'), body.get('src_end'),
+                    max(0.5, fact['audio_duration'] + 0.35), ctx['video_duration'])
+            entry = mc.save_selection(run_dir, index, action, candidate)
+            progress = mc.selection_progress(mc.load_selections(run_dir), narration_count)
+            self._send(200, json.dumps({'ok': True, 'index': index, 'selection': entry,
+                                        'progress': progress}, ensure_ascii=False).encode('utf-8'),
+                       'application/json; charset=utf-8')
+        except Exception as exc:
+            self._send(200, json.dumps({'ok': False, 'error': str(exc)[:240]},
+                                       ensure_ascii=False).encode('utf-8'),
+                       'application/json; charset=utf-8')
+
     def _post_fix_segment(self):
         """v1.4.92 句级画面修正闭环（2/2）：用户为某句选定新画面 → 重渲。
 
@@ -2727,6 +2961,8 @@ class Handler(BaseHTTPRequestHandler):
         '/api/material/tags': '_get_material_tags',
         '/api/music/search': '_get_music_search',
         '/api/music/use': '_get_music_use',
+        '/api/segment_candidates': '_get_segment_candidates',
+        '/api/manual_review_summary': '_get_manual_review_summary',
         '/api/progress': '_get_progress',
         '/api/storage': '_get_storage',
         '/api/tasks': '_get_tasks',
@@ -2791,6 +3027,7 @@ class Handler(BaseHTTPRequestHandler):
         '/api/align_detail': '_get_align_detail',
         '/api/narrate': '_post_narrate',
         '/api/fix_segment': '_post_fix_segment',
+        '/api/manual_selection': '_post_manual_selection',
         '/api/narrate/align': '_post_narrate_align',
         '/api/narrate_movie': '_post_narrate_movie',
         '/api/plan': '_post_plan',
@@ -2892,6 +3129,11 @@ def start_server(port=8765, open_browser=True):
     _handler.setFormatter(logging.Formatter('%(asctime)s [%(name)s] %(levelname)s: %(message)s'))
     logging.getLogger().addHandler(_handler)
     logging.getLogger().setLevel(logging.INFO)
+    # 应用启动即后台唤起 Ollama；只启动服务，不自动安装或下载模型。
+    try:
+        _w.ensure_ollama_service_async()
+    except Exception:
+        pass
     # v1.4.68 启动自清：默认关闭，只在用户显式打开 storage.auto_clean 后才做。
     # 放后台线程 + 延迟，别和「用户打开就要点的分析」抢磁盘。
     threading.Thread(target=_autoclean_on_boot, name='storage-autoclean',

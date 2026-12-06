@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>一帧成片</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23171b16'/%3E%3Cpath d='M16 22h32v26H16zM16 30h32M24 22v26M40 22v26' fill='none' stroke='%23c8ef72' stroke-width='3'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="desktop.css?v=106">
-<link rel="stylesheet" href="studio.css?v=106">
+<link rel="stylesheet" href="desktop.css?v=114">
+<link rel="stylesheet" href="studio.css?v=114">
 </head>
 <body>
 <!-- SVG 图标库（线性 · currentColor 跟随变色） -->
@@ -526,6 +526,7 @@
       <div class="cap-tools">
         <button class="mini-btn" id="capAdd"><svg class="ic"><use href="#i-plus"/></svg>指针处添加</button>
         <button class="mini-btn" id="capDel"><svg class="ic"><use href="#i-trash"/></svg>删除选中</button>
+        <button class="mini-btn manual-entry" id="capCandidates" disabled><svg class="ic"><use href="#i-film"/></svg><span id="manualProgress">逐句选画面</span></button>
       </div>
       <div class="cap-list" id="capList"></div>
     </div>
@@ -538,11 +539,21 @@
         <div class="tl-head"><span>时间轴</span>
           <span class="hint-inline">空格播放 · ←→ 跳转 · 点色块选中 · 点空白处定位</span>
           <span class="tl-zoom"><button class="mini-btn" id="tlZoomOut" title="缩小">−</button><span id="tlZoomVal"></span><button class="mini-btn" id="tlZoomIn" title="放大">＋</button></span></div>
-        <div class="tl-scroll" id="tlScroll"><div class="tl-inner" id="tlInner">
-          <div class="tl-ruler" id="tlRuler"></div>
-          <div class="tl-track" id="tlTrack"></div>
-          <div class="tl-playhead" id="tlPlayhead"></div>
-        </div></div>
+        <div class="tl-workspace">
+          <div class="tl-labels" aria-hidden="true">
+            <div class="tl-ruler-label">时间</div>
+            <div class="tl-label tl-label-video"><b>V1</b><span>视频</span></div>
+            <div class="tl-label tl-label-orig"><b>A1</b><span>原片声音</span></div>
+            <div class="tl-label tl-label-narr"><b>A2</b><span>解说配音</span></div>
+          </div>
+          <div class="tl-scroll" id="tlScroll"><div class="tl-inner" id="tlInner">
+            <div class="tl-ruler" id="tlRuler"></div>
+            <div class="tl-track tl-video-track" id="tlTrack"></div>
+            <div class="tl-track tl-orig-track" id="tlOrigTrack"></div>
+            <div class="tl-track tl-narr-track" id="tlNarrTrack"></div>
+            <div class="tl-playhead" id="tlPlayhead"></div>
+          </div></div>
+        </div>
       </div>
       <!-- 导出面板（合成成功后替换预览区） -->
       <div class="export-panel" id="exportPanel" style="display:none">
@@ -591,6 +602,94 @@
   </div>
 </div>
 
+<!-- 逐句选画面：只保存选择，不在每次点击后重渲。 -->
+<div class="modal-mask manual-mask" id="manualMask" style="display:none">
+  <div class="modal manual-modal" role="dialog" aria-modal="true" aria-labelledby="manualTitle">
+    <div class="manual-head">
+      <div>
+        <div class="modal-title" id="manualTitle">逐句选画面</div>
+        <div class="manual-sub">同一解说，换几个画面看看。选定只保存，最后点「合成」统一出片。</div>
+      </div>
+      <span class="manual-count" id="manualCount">0 / 0</span>
+      <button class="mini-btn" id="manualClose" aria-label="关闭逐句选画面"><svg class="ic"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="manual-review-strip">
+      <div class="manual-review-line">
+        <span id="manualReviewSummary">正在准备复核顺序…</span>
+        <span id="manualProgressBreakdown">待处理 0 句</span>
+      </div>
+      <div class="manual-progress-track" aria-hidden="true"><i id="manualProgressFill"></i></div>
+    </div>
+    <div class="manual-body">
+      <section class="manual-stage">
+        <div class="manual-nav">
+          <button class="mini-btn" id="manualPrev">← 上一句</button>
+          <span id="manualSegLabel">第 1 句</span>
+          <button class="mini-btn" id="manualNext">下一句 →</button>
+          <button class="mini-btn manual-next-review" id="manualNextReview">下一句待复核</button>
+        </div>
+        <blockquote id="manualText"></blockquote>
+        <div class="manual-priority" id="manualPriority">按顺序复核，所有句子都可以手动打开。</div>
+        <div class="manual-video-wrap">
+          <video id="manualVideo" controls playsinline muted preload="metadata"></video>
+          <audio id="manualAudio" preload="auto"></audio>
+        </div>
+        <div class="manual-play-row">
+          <button class="tb-btn primary" id="manualSync">▶ 从起点同步试听</button>
+          <span id="manualTime">—</span>
+        </div>
+        <div class="manual-note" id="manualNote">试听时播放该句配音，原片声音暂时静音。优先级只是候选线索排序，不是模型置信度。</div>
+      </section>
+      <section class="manual-options">
+        <div class="manual-options-head">
+          <b id="manualOptionsTitle">预选画面</b><span id="manualCandidateHint">默认 6 个窗口 · 点击后先试听</span>
+          <button class="mini-btn" id="manualFree">源片自由选段</button>
+          <button class="mini-btn" id="manualExpand" disabled>扩大候选</button>
+        </div>
+        <div class="manual-error" id="manualError" style="display:none"></div>
+        <div class="manual-grid" id="manualGrid"></div>
+        <div class="manual-custom" id="manualCustom" style="display:none">
+          <div class="manual-custom-intro">
+            <b>在整段源片里自由选择</b>
+            <span id="manualCustomHint">选段需要容纳当前配音。</span>
+            <p>可以播放源片寻找画面，把当前播放点设为入点或出点；也可以直接输入秒数、拖动滑杆微调。只保存当前句，其他句不变，不立即重渲。</p>
+          </div>
+          <div class="manual-custom-numbers">
+            <label>入点（秒）<input id="manualCustomStart" type="number" min="0" step="0.1"></label>
+            <label>出点（秒）<input id="manualCustomEnd" type="number" min="0" step="0.1"></label>
+          </div>
+          <label class="manual-custom-slider">入点位置<input id="manualCustomStartRange" type="range" min="0" step="0.1"></label>
+          <label class="manual-custom-slider">出点位置<input id="manualCustomEndRange" type="range" min="0" step="0.1"></label>
+          <div class="manual-custom-tools">
+            <button class="mini-btn" id="manualMarkIn">播放点设为入点</button>
+            <button class="mini-btn" id="manualMarkOut">播放点设为出点</button>
+            <span id="manualCustomPlayhead">播放点 0.0s</span>
+          </div>
+          <div class="manual-custom-tools manual-trim-tools">
+            <button class="mini-btn" data-manual-trim="start" data-manual-delta="-0.1">入点 −0.1s</button>
+            <button class="mini-btn" data-manual-trim="start" data-manual-delta="0.1">入点 +0.1s</button>
+            <button class="mini-btn" data-manual-trim="end" data-manual-delta="-0.1">出点 −0.1s</button>
+            <button class="mini-btn" data-manual-trim="end" data-manual-delta="0.1">出点 +0.1s</button>
+          </div>
+          <div class="manual-custom-error" id="manualCustomError" role="status"></div>
+          <div class="manual-custom-actions">
+            <button class="tb-btn" id="manualBackCandidates">返回预选</button>
+            <button class="tb-btn manual-reject" id="manualRejectConfirm">仍无合适画面</button>
+          </div>
+        </div>
+      </section>
+    </div>
+    <div class="manual-foot">
+      <span class="manual-saved" id="manualSaved">尚未处理</span>
+      <span class="tb-flex"></span>
+      <button class="tb-btn" id="manualUndo" style="display:none">撤销本句</button>
+      <button class="tb-btn" id="manualAuto">确认自动并继续</button>
+      <button class="tb-btn manual-reject" id="manualReject">都不合适 · 自由选段</button>
+      <button class="tb-btn primary" id="manualSelectNext">选定并继续</button>
+    </div>
+  </div>
+</div>
+
 <!-- 设置对话框 -->
 <div class="modal-mask" id="settingsMask" style="display:none">
   <div class="modal settings">
@@ -599,13 +698,14 @@
       <div class="set-intro-h">配置只需一次，按顺序走就行</div>
       <div class="set-intro-sub">
         ① 选配音引擎 → ② 试听一句话 → ③ 保存回首页开做。
-        新一代引擎离线运行、不用录参考音；后面两页都是可选增强。
+        已有模型在模型中心切换；缺失模型到下载中心手动下载；高级页可跳过。
       </div>
     </div>
     <div class="set-tabs" id="setTabs">
       <button type="button" class="set-tab active" data-set-tab="voice">① 配音与音色</button>
       <button type="button" class="set-tab" data-set-tab="models">② 模型中心</button>
-      <button type="button" class="set-tab" data-set-tab="advanced">③ 高级 · 可选</button>
+      <button type="button" class="set-tab" data-set-tab="downloads">③ 下载中心</button>
+      <button type="button" class="set-tab" data-set-tab="advanced">④ 高级 · 可选</button>
       <div class="set-theme">🎨 外观
         <select id="setTheme">
           <option value="teal">青绿碳（默认）</option>
@@ -689,63 +789,41 @@
         </div>
       </div>
 
-      <!-- ② 模型中心：安装 / 切换 / 服务地址 -->
+      <!-- ② 模型中心：只管理本机已有模型，不提供隐式下载 -->
       <div class="set-pane" data-set-pane="models" style="display:none">
         <div class="set-sec" id="secModelCenter">
-          <div class="set-h">模型中心（安装 / 切换都在这里）</div>
+          <div class="set-h">模型中心<span class="set-tag">仅已安装</span></div>
+          <div class="download-lead">
+            <div><b>已有模型，在这里切换。</b><div class="hint">这里不显示未安装型号，选择任何一项都不会触发下载。</div></div>
+            <button class="mini-btn" id="btnGoDownloads"><svg class="ic"><use href="#i-download"/></svg>打开下载中心</button>
+          </div>
           <label>Ollama 引擎（AI 运行时）</label>
           <div class="set-row">
             <div class="hint" id="ollamaState" style="flex:1"></div>
             <button class="mini-btn" id="btnOllamaSetup">安装 / 启动</button>
           </div>
-          <label>文字大脑（写解说稿）</label>
-          <div class="set-row">
-            <select id="setLocalPick"></select>
-            <button class="mini-btn" id="btnPullLocal">拉取选中</button>
+          <div class="model-picker-grid">
+            <div class="model-picker-card">
+              <label>文字大脑（写解说稿）</label>
+              <select id="setLocalPick"></select>
+            </div>
+            <div class="model-picker-card">
+              <label>看图大脑（可选 · 画面理解）</label>
+              <select id="setVlmPick"></select>
+            </div>
           </div>
-          <div class="pull-wrap" id="localPullWrap" style="display:none">
-            <div class="pbar slim"><i id="localPullFill"></i></div>
-            <div class="pbar-meta" id="localPullMeta"></div>
-          </div>
-          <label>看图大脑（可选 · 画面理解）</label>
-          <div class="set-row">
-            <select id="setVlmPick"></select>
-            <button class="mini-btn" id="btnPullVlm">拉取选中</button>
-          </div>
-          <div class="pull-wrap" id="vlmPullWrap" style="display:none">
-            <div class="pbar slim"><i id="vlmPullFill"></i></div>
-            <div class="pbar-meta" id="vlmPullMeta"></div>
-          </div>
-          <div class="hint" id="mcHint">选已安装的立即生效；选未安装的会自动开始拉取</div>
-          <div class="set-row" style="margin-top:8px">
-            <div class="hint" id="hwHint" style="flex:1">⚡ 可按本机显存自动配齐四件套（写稿/看图/台词/离线配音）</div>
+          <div class="hint" id="mcHint">只列本机已安装模型；切换不会触发下载。</div>
+          <div class="set-row hardware-row">
+            <div class="hint" id="hwHint" style="flex:1">⚡ 可按本机显存生成推荐配置；只切换配置，不自动下载缺失模型。</div>
             <button class="mini-btn" id="btnHwApply">按本机一键配置</button>
           </div>
         </div>
-        <div class="set-sec" id="secWhisper">
-          <div class="set-h">Whisper 台词识别模型</div>
-          <div class="wsp-grid">
-            <!-- 格子① 下载：状态、按钮、进度都在这里，不再和「选择」挤一行 -->
+        <div class="set-sec" id="secWhisperInstalled">
+          <div class="set-h">Whisper 台词识别<span class="set-tag">仅已下载</span></div>
+          <div class="wsp-grid single">
             <div class="wsp-card">
               <div class="wsp-card-h">
-                <span class="wsp-card-t">① 下载与状态</span>
-                <span class="env-badge wait" id="wspDlBadge">检测中</span>
-              </div>
-              <div class="set-row wrap">
-                <span class="hint" style="flex:1;min-width:110px;margin:0" id="wspDlModel">选中模型：—</span>
-                <button class="mini-btn" id="btnWhisperDl"><svg class="ic"><use href="#i-download"/></svg>下载选中模型</button>
-              </div>
-              <div class="pull-wrap" id="whisperPullWrap" style="display:none">
-                <div class="pbar slim"><i id="whisperPullFill"></i></div>
-                <div class="pbar-meta" id="whisperPullMeta"></div>
-              </div>
-              <div class="hint" id="whisperDlStatus"></div>
-              <div class="hint" id="wspDlTip">支持断点续传：失败后已下部分会保留，再点一次继续，不会从头重下。</div>
-            </div>
-            <!-- 格子② 选择：下拉后面直接给「完整无误 / 模型有误 / 待校验」结论 -->
-            <div class="wsp-card">
-              <div class="wsp-card-h">
-                <span class="wsp-card-t">② 选择与完整性</span>
+                <span class="wsp-card-t">选择与完整性</span>
                 <span class="wsp-card-t" style="color:var(--dim);font-weight:400">选完保存才生效</span>
               </div>
               <div class="set-row wrap">
@@ -753,37 +831,21 @@
                 <span class="env-badge wait" id="wspVerifyBadge">待校验</span>
                 <button class="mini-btn" id="btnWhisperVerify" title="加载一次模型做真实校验；本地已存在时不会重新联网下载">✓ 校验</button>
               </div>
-              <!-- 常驻选型提示：主人反馈「根本不知道下哪个」，一眼给出答案 -->
               <div class="hint" id="wspPickHint">不知道下哪个？<b>中文视频选 small</b>（约 500MB，速度/准确均衡）；<b>英文视频选 distil-large-v3</b>。base 最快但效果一般，large-v3 最准（约 3GB）。</div>
               <div class="hint" id="wspVerifyHint">没有校验证据时只显示「待校验」，不会凭目录存在就写「完整无误」。</div>
-              <!-- v1.4.65：英文专用模型提示（distil-* 只认英文，中文会变英文乱码） -->
               <div class="hint warn-hint" id="whisperLangHint" style="display:none"></div>
             </div>
           </div>
         </div>
-        <div class="set-sec" id="secTts2Models">
-          <div class="set-h">配音模型权重与环境（一键安装）<span class="set-tag">v1.4.79</span></div>
-          <div class="set-row" data-tts2-eng="qwen3tts">
-            <span class="env-badge" id="tts2BadgeQwen">检测中</span>
-            <span class="hint" style="flex:1" id="tts2LabelQwen">Qwen3-TTS · VoiceDesign（约 5.3 GB）</span>
-            <button class="mini-btn" id="btnTts2DlQwen">⬇ 下载权重</button>
-          </div>
-          <div class="set-row" data-tts2-eng="indextts2">
-            <span class="env-badge" id="tts2BadgeIdx">检测中</span>
-            <span class="hint" style="flex:1" id="tts2LabelIdx">IndexTTS-2 权重 checkpoints_2（约 6.8 GB）</span>
-            <button class="mini-btn" id="btnTts2DlIdx">⬇ 下载权重</button>
-          </div>
-          <div class="pull-wrap" id="tts2PullWrap" style="display:none">
-            <div class="pbar slim"><i id="tts2PullFill"></i></div>
-            <div class="pbar-meta" id="tts2PullMeta"></div>
-          </div>
-          <div class="hint" id="tts2DlHint">下载走国内镜像直连、<b>支持断点续传</b>：进度条下方会显示百分比、已下载/总量、速度、已耗时与预计剩余；中途失败或取消后，<b>已下载/已安装的部分会保留，再点「▶ 继续（断点续传）」接着跑，不会从头重下</b>。<b>Qwen3-TTS 支持「一键安装」</b>——权重与 venv 运行环境（Python 3.11/3.12 + PyTorch cu121）一次装好；安装阶段没有字节进度，界面会标明「按耗时估算」。IndexTTS-2 权重可下载，运行环境请按 README 手动装。</div>
+        <div class="set-sec">
+          <div class="set-h">已就绪的配音模型</div>
+          <div class="installed-models-summary" id="tts2InstalledList">正在读取本机模型…</div>
         </div>
         <div class="set-sec">
           <div class="set-h">本地服务地址（一般不用改）</div>
           <label>Ollama 服务地址</label>
           <input type="text" id="setLocalBase" placeholder="http://localhost:11434/v1">
-          <div class="hint">文字 / 看图模型的安装与切换在上方「模型中心」；默认地址已可用。</div>
+          <div class="hint">模型切换在这里，模型下载统一去「下载中心」；默认地址已可用。</div>
         </div>
         <div class="set-sec" id="secVlm">
           <div class="set-h">看图模型服务（可选）</div>
@@ -792,7 +854,82 @@
         </div>
       </div>
 
-      <!-- ③ 高级：整页可跳过 -->
+      <!-- ③ 下载中心：只列缺失项，手动点击才开始 -->
+      <div class="set-pane" data-set-pane="downloads" style="display:none">
+        <div class="set-sec" id="secDownloadCenter">
+          <div class="set-h">下载中心<span class="set-tag">手动下载</span></div>
+          <div class="download-lead">
+            <div><b>缺失模型，在这里下载。</b><div class="hint">只有点击「下载选中」才会开始。进度条显示百分比、已下载 / 总大小和速度。</div></div>
+            <button class="mini-btn" id="btnGoModels">返回模型中心</button>
+          </div>
+          <div class="download-group">
+            <label>文字大脑（未安装型号）</label>
+            <div class="set-row">
+              <select id="downloadLocalPick"></select>
+              <button class="mini-btn" id="btnPullLocal"><svg class="ic"><use href="#i-download"/></svg>下载选中</button>
+            </div>
+            <div class="pull-wrap" id="localPullWrap" style="display:none">
+              <div class="pbar slim"><i id="localPullFill"></i></div>
+              <div class="pbar-meta" id="localPullMeta"></div>
+            </div>
+            <div class="download-status" id="downloadLocalStatus"></div>
+          </div>
+          <div class="download-group">
+            <label>看图大脑（未安装型号）</label>
+            <div class="set-row">
+              <select id="downloadVlmPick"></select>
+              <button class="mini-btn" id="btnPullVlm"><svg class="ic"><use href="#i-download"/></svg>下载选中</button>
+            </div>
+            <div class="pull-wrap" id="vlmPullWrap" style="display:none">
+              <div class="pbar slim"><i id="vlmPullFill"></i></div>
+              <div class="pbar-meta" id="vlmPullMeta"></div>
+            </div>
+            <div class="download-status" id="downloadVlmStatus"></div>
+          </div>
+        </div>
+        <div class="set-sec" id="secWhisper">
+          <div class="set-h">Whisper 台词识别下载</div>
+          <div class="wsp-grid single">
+            <div class="wsp-card">
+              <div class="wsp-card-h">
+                <span class="wsp-card-t">未下载型号</span>
+                <span class="env-badge wait" id="wspDlBadge">检测中</span>
+              </div>
+              <div class="set-row wrap">
+                <select id="downloadWhisperPick"></select>
+                <button class="mini-btn" id="btnWhisperDl"><svg class="ic"><use href="#i-download"/></svg>下载选中模型</button>
+              </div>
+              <div class="hint" id="wspDlModel">选中模型：—</div>
+              <div class="pull-wrap" id="whisperPullWrap" style="display:none">
+                <div class="pbar slim"><i id="whisperPullFill"></i></div>
+                <div class="pbar-meta" id="whisperPullMeta"></div>
+              </div>
+              <div class="hint" id="whisperDlStatus"></div>
+              <div class="hint" id="wspDlTip">支持断点续传：失败后已下部分会保留，再点一次继续，不会从头重下。</div>
+            </div>
+          </div>
+        </div>
+        <div class="set-sec" id="secTts2Models">
+          <div class="set-h">配音模型权重与环境<span class="set-tag">仅未就绪项</span></div>
+          <div class="set-row download-model-row" id="tts2RowQwen" data-tts2-eng="qwen3tts">
+            <span class="env-badge" id="tts2BadgeQwen">检测中</span>
+            <span class="hint" style="flex:1" id="tts2LabelQwen">Qwen3-TTS · VoiceDesign（约 5.3 GB）</span>
+            <button class="mini-btn" id="btnTts2DlQwen">⬇ 下载权重</button>
+          </div>
+          <div class="set-row download-model-row" id="tts2RowIdx" data-tts2-eng="indextts2">
+            <span class="env-badge" id="tts2BadgeIdx">检测中</span>
+            <span class="hint" style="flex:1" id="tts2LabelIdx">IndexTTS-2 权重 checkpoints_2（约 6.8 GB）</span>
+            <button class="mini-btn" id="btnTts2DlIdx">⬇ 下载权重</button>
+          </div>
+          <div class="pull-wrap" id="tts2PullWrap" style="display:none">
+            <div class="pbar slim"><i id="tts2PullFill"></i></div>
+            <div class="pbar-meta" id="tts2PullMeta"></div>
+          </div>
+          <div class="hint" id="tts2DlHint">下载走国内镜像直连、<b>支持断点续传</b>：进度条下方会显示百分比、已下载/总量、速度、已耗时与预计剩余；中途失败或取消后，已下部分保留。安装阶段没有字节进度时会明确标注「按耗时估算」。</div>
+        </div>
+      </div>
+
+      <!-- ④ 高级：整页可跳过 -->
       <div class="set-pane" data-set-pane="advanced" style="display:none">
         <div class="set-sec">
           <div class="set-h">云端 Key（可选 · 配了自动用云端增强）</div>
@@ -936,6 +1073,6 @@
   </div>
 </div>
 
-<script src="desktop.js?v=106"></script>
+<script src="desktop.js?v=114"></script>
 </body>
 </html>

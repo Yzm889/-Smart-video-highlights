@@ -175,7 +175,7 @@ def _probe_get(path):
 @pytest.mark.parametrize('path,keys', [
     ('/api/ai_status', ['tts_local', 'voice', 'narr_guide']),
     ('/api/tts/voices', ['degrade_msg', 'sherpa_models', 'label', 'setup']),
-    ('/api/local/status', ['infer_ok', 'infer_msg', 'model', 'installed']),
+    ('/api/local/status', ['infer_ok', 'infer_msg', 'model', 'installed', 'source']),
     ('/api/hardware', ['gpu_vram_gb', 'tier', 'recommendations', 'upgrades']),
 ])
 def test_endpoint_provides_required_fields(path, keys):

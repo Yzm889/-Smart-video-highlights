@@ -1378,11 +1378,13 @@ def _compose_narration_video(video_path, segs, narr, tts_paths, run_dir, params,
                                   + ['-threads', '0', '-an', vsub])
         base_video = vsub if (rc == 0 and os.path.exists(vsub)) else video_path
 
-    has_orig_audio = _has_audio_track(video_path)
+    # 桌面时间轴的整轨开关必须影响成片，而不只是预览静音。
+    has_orig_audio = _has_audio_track(video_path) and not bool((params or {}).get('originalMuted'))
     use_music = bool(music_path) and os.path.exists(music_path or '')
 
     # 没有任何音频需要混：直接保留画面（含字幕）
-    if not tts_paths and not has_orig_audio and not use_music:
+    if (not tts_paths or bool((params or {}).get('narrationMuted'))) \
+            and not has_orig_audio and not use_music:
         final = os.path.join(run_dir, 'final.mp4')
         cmd = ['-y', '-i', base_video, '-c:v', 'copy', '-an', '-movflags', '+faststart', final]
         rc, o, e = ffmpeg_run(cmd)
@@ -1397,7 +1399,7 @@ def _compose_narration_video(video_path, segs, narr, tts_paths, run_dir, params,
     #   成片=原声/配乐；解说只走 build_voice_track 出 .wav（调用方已保证导出）。
     #   混音侧把 tts_paths 视为空即可——四条混音分支全部按 _mix_tts 走。
     _narr_out = _narr_out_enabled(params)
-    _mix_tts = [] if _narr_out else (tts_paths or [])
+    _mix_tts = [] if _narr_out or bool((params or {}).get('narrationMuted')) else (tts_paths or [])
     def _tt_span(item):
         # item: (path, start, end, orig_volume_or_None) 或 5 元组 (..., narr_volume_or_None)
         #      或 7 元组 (..., narr_volume, fade_in, fade_out)（2026-11-06 每段淡入淡出）
@@ -1433,8 +1435,8 @@ def _compose_narration_video(video_path, segs, narr, tts_paths, run_dir, params,
             for item in _mix_tts:
                 np_, od, _oe, _ovol, _nv, _fi_x, _fo_x = _tt_span(item)
                 dur = probe_audio_len(np_) or 3.0
-                # 用户设置了原片音量则用用户值（0-100 -> 0-1.0），否则默认0.08
-                vol = (_ovol / 100.0) if (_ovol is not None and _ovol > 0) else 0.08
+                # 用户设置了原片音量则用用户值（0-100 -> 0-1.0），否则默认0.08；0 就是真静音。
+                vol = (_ovol / 100.0) if _ovol is not None else 0.08
                 expr = "if(between(t,%.2f,%.2f),%.3f,%s)" % (od, od + dur, vol, expr)
             # 注意：表达式含逗号，必须用单引号包裹，否则 ffmpeg 会把逗号当作滤镜链分隔符导致解析失败
             fparts.append("[1:a]volume='%s':eval=frame[orig]" % expr)

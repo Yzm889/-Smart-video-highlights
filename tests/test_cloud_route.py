@@ -64,6 +64,7 @@ def test_llm_takeover_when_cloud_enabled(monkeypatch):
     assert c['model'] == 'Qwen/Qwen3.5-9B'
     assert c['base_url'] == 'https://api.siliconflow.cn/v1'   # LLM 约定带 /v1
     assert c['api_key'] == 'sk-test-123'
+    assert c['source'] == 'cloud'
     # 轻量辅助通道同样接管
     lt = AP.local_llm_light_cfg()
     assert lt['model'] == 'Qwen/Qwen3.5-9B'
@@ -132,3 +133,101 @@ def test_role_own_key_same_provider(monkeypatch):
     assert llm['model'] == 'other/model'
     assert llm['provider'] == 'siliconflow'   # provider 缺省跟随主配置
     assert llm['base_url'] == 'https://api.siliconflow.cn/v1'
+
+
+def test_cloud_vlm_ping_uses_v1_models(monkeypatch):
+    """运行时探活必须与云端对话一样保留 /v1，不能把可用模型误报为 404。"""
+    import urllib.request
+    import webui_server as S
+    captured = {}
+
+    class _Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(req, timeout=8):
+        captured['url'] = req.full_url
+        captured['authorization'] = req.get_header('Authorization')
+        return _Response()
+
+    monkeypatch.setattr(S, 'vlm_cfg', lambda: {
+        'enabled': True, 'mode': 'openai',
+        'base_url': 'https://api.siliconflow.cn',
+        'model': 'Qwen/Qwen3-VL-30B-A3B-Instruct', 'api_key': 'sk-test-123'})
+    monkeypatch.setattr(S, '_probe_url', lambda url: url)
+    monkeypatch.setattr(urllib.request, 'urlopen', fake_urlopen)
+    assert S.vlm_ping() == (True, 'VLM 服务可达')
+    assert captured['url'] == 'https://api.siliconflow.cn/v1/models'
+    assert captured['authorization'] == 'Bearer sk-test-123'
+
+
+def test_cloud_mode_still_lists_installed_models_from_local_ollama(monkeypatch):
+    """模型中心查的是本机资产，不能跟随有效生成配置切到云端。"""
+    import urllib.request
+    import movie_narrator as MN
+    calls = []
+
+    class _Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({'models': [
+                {'name': 'qwen3.5:9b'}, {'name': 'qwen3-vl:8b'},
+                {'name': 'nomic-embed-text:latest'}]}).encode('utf-8')
+
+    def fake_urlopen(req, timeout=5):
+        calls.append(req.full_url)
+        return _Response()
+
+    monkeypatch.setattr(MN, 'vlm_cfg', lambda: {
+        'mode': 'openai', 'base_url': 'https://api.siliconflow.cn'})
+    monkeypatch.setattr(MN, 'local_llm_cfg', lambda: {
+        'source': 'cloud', 'base_url': 'https://api.siliconflow.cn/v1'})
+    monkeypatch.setattr(urllib.request, 'urlopen', fake_urlopen)
+    assert MN._installed_local_models() == [
+        'qwen3.5:9b', 'qwen3-vl:8b', 'nomic-embed-text:latest']
+    assert calls == ['http://127.0.0.1:11434/api/tags']
+
+
+def test_local_inventory_keeps_custom_endpoints_and_deduplicates(monkeypatch):
+    """本地路线保留原有自定义端点查询，默认 Ollama 与 localhost 不重复请求。"""
+    import urllib.request
+    import movie_narrator as MN
+    calls = []
+
+    class _Response:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(self.payload).encode('utf-8')
+
+    def fake_urlopen(req, timeout=5):
+        calls.append(req.full_url)
+        payload = ({'models': [{'name': 'qwen3:8b'}]} if req.full_url.endswith('/api/tags')
+                   else {'data': [{'id': 'qwen3:8b'}, {'id': 'custom-local'}]})
+        return _Response(payload)
+
+    monkeypatch.setattr(MN, 'vlm_cfg', lambda: {
+        'mode': 'ollama', 'base_url': 'http://localhost:11434'})
+    monkeypatch.setattr(MN, 'local_llm_cfg', lambda: {
+        'source': 'local', 'base_url': 'http://localhost:11434/v1'})
+    monkeypatch.setattr(urllib.request, 'urlopen', fake_urlopen)
+    assert MN._installed_local_models() == ['qwen3:8b', 'custom-local']
+    assert calls == ['http://127.0.0.1:11434/api/tags',
+                     'http://127.0.0.1:11434/v1/models']

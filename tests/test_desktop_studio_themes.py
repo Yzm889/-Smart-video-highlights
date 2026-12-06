@@ -45,7 +45,7 @@ def test_same_template_exposes_four_toolbar_choices_and_settings_select():
 def test_theme_controls_sync_and_persist_with_busted_cache():
     html = _load('index.html')
     js = _load('desktop.js')
-    assert html.count('?v=106') == 3
+    assert html.count('?v=114') == 3
     assert "localStorage.setItem('fcTheme', t)" in js
     assert "localStorage.getItem('fcTheme')" in js
     assert "document.querySelectorAll('[data-theme-choice]')" in js
