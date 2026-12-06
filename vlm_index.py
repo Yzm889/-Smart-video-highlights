@@ -280,6 +280,35 @@ def _detect_opening(scene_descs, asr, vdur, opening_window=90.0):
         return 0.0   # 检测失败默认不跳过
 
 
+def _warn_vlm_down(progress, reason):
+    """把「VLM 不可用 → 画面索引为空」推到 UI 警告 dock。
+
+    【v1.6.1】旧实现只打日志：用户看到成片出了，但画面是「纯位置均匀兜底」——
+    声画系统性错位却完全不知道。2026-12-03 实测踩过：ollama 没启动，VLM 和
+    文本模型全 502，画面索引为空，用户只会觉得「解说和画面对不上」。
+    现在写进 progress['warnings']（前端 uiWarnings 会展开显示），并识别最常见的
+    「ollama 没开」给出可操作提示。
+    """
+    if progress is None:
+        return
+    try:
+        r = str(reason or '')
+        if any(k in r for k in ('502', '10061', 'Connection refused', '拒绝',
+                                'Bad Gateway', 'timed out', '超时')):
+            hint = ('本地模型服务（Ollama）没有启动或连不上。请先启动 Ollama，'
+                    '再点「环境检查」确认，再重新生成。')
+        else:
+            hint = '请到设置页确认视觉模型已启用且已下载。'
+        ws = progress.get('warnings')
+        if not isinstance(ws, list):
+            ws = []
+            progress['warnings'] = ws
+        ws.append('⚠ 画面索引为空：视觉模型不可用（%s）。解说配画面已退化为位置均匀兜底，'
+                  '声画可能系统性错位。%s' % (r[:120], hint))
+    except Exception:
+        pass
+
+
 def _vlm_sample_timeline(video_path, vdur, asr, run_dir, progress=None, interval=28.0,
                          cancel_check=None, quality=None, tier=None):
     """时间轴驱动建立画面索引，跳过场景检测。
@@ -304,11 +333,13 @@ def _vlm_sample_timeline(video_path, vdur, asr, run_dir, progress=None, interval
     try:
         _ping = _w.vlm_ping()
         if not _ping[0]:
-            _log.warning('[A1] VLM 探活失败（%s），画面索引为空；解说配画面将退化为纯位置均匀兜底。',
-                         (_ping[1] if len(_ping) > 1 else '探活未通过'))
+            _msg = (_ping[1] if len(_ping) > 1 else '探活未通过')
+            _log.warning('[A1] VLM 探活失败（%s），画面索引为空；解说配画面将退化为纯位置均匀兜底。', _msg)
+            _warn_vlm_down(progress, _msg)
             return []
     except Exception as _e:
         _log.warning('[A1] VLM 探活异常（%s），画面索引为空；解说配画面将退化为纯位置均匀兜底。', _e)
+        _warn_vlm_down(progress, str(_e))
         return []
 
     # 路径修复：progress_state 里的 run_dir 可能是相对路径，转成绝对路径

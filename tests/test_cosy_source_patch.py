@@ -140,3 +140,63 @@ def test_worker_captures_stderr():
     src = open(os.path.join(ROOT, 'tts_engines.py'), encoding='utf-8').read()
     assert 'stderr=subprocess.STDOUT' in src, 'worker stderr 必须被捕获'
     assert "'tail': []" in src, '需要 stderr 环形缓冲'
+
+
+def test_start_failure_code_is_not_asset():
+    """权限/占用类启动失败必须归 start，不能再算 asset（排障会走错方向）。
+
+    2026-12-03 实测：IndexTTS2 报 `[Errno 13] Permission denied: indextts2.log`，
+    旧实现却分类成 asset（=venv/权重缺失），排障顺着字面找资产，方向全错。
+    """
+    src = open(os.path.join(ROOT, 'tts2_engines.py'), encoding='utf-8').read()
+    assert "code = 'start'" in src, '必须有 start 分类（权限/占用/IO）'
+    assert 'Errno 13' in src and 'Permission' in src, '权限错误必须被识别'
+    # asset 仍保留给真正的资产缺失
+    assert "code = 'asset'" in src, 'asset 分类保留'
+
+
+def test_vlm_down_pushes_ui_warning():
+    """VLM 不可用必须进 UI 警告，不能只打日志（静默降级用户无感）。"""
+    src = open(os.path.join(ROOT, 'vlm_index.py'), encoding='utf-8').read()
+    assert '_warn_vlm_down' in src, '必须有 VLM 不可用警告函数'
+    assert "progress['warnings']" in src, '必须写进 progress warnings（前端 uiWarnings 会显示）'
+    assert 'Ollama' in src, '必须识别 ollama 未启动这个最常见原因'
+
+
+def test_script_prompt_requires_sentence_punct():
+    """写稿 prompt 必须要求句间标点——8B 会把两句连写，念出来像卡带。"""
+    src = open(os.path.join(ROOT, 'movie_narrator.py'), encoding='utf-8').read()
+    assert '【标点】' in src, 'prompt 必须有标点要求'
+    assert '两句之间绝不能连着写' in src, '必须明确禁止连写'
+    # 粘连检测必须只统计不改文本（规则修复会误伤「吧台」）
+    assert '写稿标点疑似粘连' in src, '必须有粘连检测日志'
+
+
+def test_start_failure_code_is_not_asset():
+    """权限/占用类启动失败必须归 start，不能再算 asset（排障会走错方向）。
+
+    2026-12-03 实测：IndexTTS2 报 `[Errno 13] Permission denied: indextts2.log`，
+    旧实现却分类成 asset（=venv/权重缺失），排障顺着字面找资产，方向全错。
+    """
+    src = open(os.path.join(ROOT, 'tts2_engines.py'), encoding='utf-8').read()
+    assert "code = 'start'" in src, '必须有 start 分类（权限/占用/IO）'
+    assert 'Errno 13' in src and 'Permission' in src, '权限错误必须被识别'
+    # asset 仍保留给真正的资产缺失
+    assert "code = 'asset'" in src, 'asset 分类保留'
+
+
+def test_vlm_down_pushes_ui_warning():
+    """VLM 不可用必须进 UI 警告，不能只打日志（静默降级用户无感）。"""
+    src = open(os.path.join(ROOT, 'vlm_index.py'), encoding='utf-8').read()
+    assert '_warn_vlm_down' in src, '必须有 VLM 不可用警告函数'
+    assert "progress['warnings']" in src, '必须写进 progress warnings（前端 uiWarnings 会显示）'
+    assert 'Ollama' in src, '必须识别 ollama 未启动这个最常见原因'
+
+
+def test_script_prompt_requires_sentence_punct():
+    """写稿 prompt 必须要求句间标点——8B 会把两句连写，念出来像卡带。"""
+    src = open(os.path.join(ROOT, 'movie_narrator.py'), encoding='utf-8').read()
+    assert '【标点】' in src, 'prompt 必须有标点要求'
+    assert '两句之间绝不能连着写' in src, '必须明确禁止连写'
+    # 粘连检测必须只统计不改文本（规则修复会误伤「吧台」）
+    assert '写稿标点疑似粘连' in src, '必须有粘连检测日志'

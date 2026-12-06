@@ -79,3 +79,9 @@ fc_probe_*/
 narref*/
 .dsh_tools/
 debug.log
+
+# 评审产物：含成片/源片（实测 2.1GB），绝不入库（项目铁律：严禁提交视频及中间文件）
+.kimi_review/
+# 跑片/验证临时产物
+.dsh_tools/_e2e_run.log
+.dsh_tools/_compose.log

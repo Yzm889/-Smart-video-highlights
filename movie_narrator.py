@@ -1007,18 +1007,25 @@ def _is_weak_vlm(model):
 
 
 def _installed_local_models():
-    """探测 Ollama / OpenAI 兼容端点已安装的模型名列表（供前端展示与推荐判断）。"""
+    """返回**本机**已安装模型清单，与当前生成走云端还是本地完全解耦。
+
+    云端接管后 local_llm_cfg/vlm_cfg 返回的是服务商地址；旧逻辑误拿这些有效
+    生成配置去查安装清单，云端模式下前端因此永远收到空数组。模型中心固定先查
+    本机 Ollama 原生 /api/tags；仅在实际配置为本地路线时，才补查其自定义端点。
+    """
     out, seen = [], set()
     _n = lambda u: str(u or '').replace('://localhost:', '://127.0.0.1:')   # IPv6 慢解析修复
-    vb = _n((vlm_cfg().get('base_url') or '').rstrip('/'))
-    lb = _n((local_llm_cfg().get('base_url') or '').rstrip('/'))
-    urls = []
-    if vb and 'v1' not in vb:
+    vc = vlm_cfg()
+    lc = local_llm_cfg()
+    vb = _n((vc.get('base_url') or '').rstrip('/'))
+    lb = _n((lc.get('base_url') or '').rstrip('/'))
+    urls = ['http://127.0.0.1:11434/api/tags']
+    if vc.get('mode') == 'ollama' and vb and 'v1' not in vb:
         urls.append(vb + '/api/tags')
-    if lb and lb.endswith('/v1'):
+    if lc.get('source') != 'cloud' and lb and lb.endswith('/v1'):
         urls.append(lb + '/models')
     import urllib.request, json as _json
-    for url in urls:
+    for url in dict.fromkeys(urls):
         try:
             req = urllib.request.Request(url, method='GET')
             with urllib.request.urlopen(req, timeout=5) as r:
@@ -2047,6 +2054,14 @@ SCRIPT_STYLE_MOVIE = (
     '- 语速：包在 {慢} 与 {/慢} 之间放慢，包在 {快} 与 {/快} 之间加快。\n'
     '- 标签内部必须是真正要念出来的台词，不得只放标点或占位符；拿不准就整节不加标记。\n\n'
     '【禁止】编号、引号、括号注释、markdown、代码块、任何解释性文字。\n\n'
+    # 【v1.6.1 补】实测 8B 会把两句连着写、中间漏标点：成片里出现过
+    # 「但我不是在找同伴暴力是他的病」（两句）、「我猜是X吧工友拿他当笑话」（三句）。
+    # 配音念出来像卡带，且这句被判 4-5 分缺陷。但**不能靠后处理规则修**——
+    # 粘连点形如「吧工友」，规则会把「吧台」这类正常词误伤。所以从 prompt 源头要求。
+    '【标点】每句话结束必须有句号或问号/叹号，两句之间绝不能连着写。\n'
+    '- 写完一句立刻打句号，再写下一句；不要为了省字把两件事挤在一句里。\n'
+    '- 例：不要写「他不是在找同伴暴力是他的病」，要写「他不是在找同伴。暴力是他的病。」\n'
+    '- 也不要写「我猜是这句吧工友拿他当笑话」，要写「我猜是这句吧。工友拿他当笑话。」\n\n'
     '只输出如下 JSON：\n'
     '{"title":"片名","hook":"开场白","beats":[{"text":"第1节解说词",'
     '"keywords":["关键词1","关键词2"],"importance":"key|advance|transition"}],"outro":"结尾"}\n\n'
@@ -4729,6 +4744,27 @@ def _narrate_by_plot(video_path, plot, params, run_dir, progress=None, movie_nam
                 texts.append(str(b['text']).strip())
         if script.get('outro'):
             texts.append(script['outro'])
+        # 【v1.6.1 粘连可见化】只统计、不改文本——规则修复会误伤（「吧台」是正常词，
+        # 而粘连点形如「吧工友」）。prompt 已加标点要求，这里把命中率打进日志，
+        # 下次看 log 就知道约束有没有被 8B 遵守，不用等人工审片才发现。
+        try:
+            _sus = []
+            for _i, _t in enumerate(texts):
+                _s = str(_t or '')
+                # 特征1：引号闭合后紧跟汉字（prompt 明令禁止引号，出现即违规）
+                if re.search(r'[”」』][一-鿿]', _s):
+                    _sus.append((_i, '引号后粘连'))
+                # 特征2：语气词后紧跟汉字且后面还有句读（疑似两句连写）
+                elif re.search(r'[吧啊呢嘛][一-鿿]{2,}[，,。]', _s):
+                    _sus.append((_i, '语气词后连写'))
+            if _sus:
+                _log.info('[DIAG] 写稿标点疑似粘连 %d/%d 句：%s（不改文本，见 prompt 标点要求）'
+                          % (len(_sus), len(texts),
+                             '、'.join('#%d %s' % (a, b) for a, b in _sus[:6])))
+            else:
+                _log.info('[DIAG] 写稿标点检查：%d 句未发现粘连' % len(texts))
+        except Exception as _pe:
+            _log.info('[DIAG] 写稿标点检查跳过：%s' % str(_pe)[:100])
     if not texts:
         raise RuntimeError('解说稿为空（请检查剧情文本或本地模型）')
 
@@ -5230,6 +5266,38 @@ def _auto_verify_alignment(run_dir, final_path, progress=None, params=None):
     threading.Thread(target=_job, daemon=True, name='align-verify').start()
 
 
+def _apply_manual_locks(segs, narr_map, locks, narr_count):
+    """把人工窗口应用到一句的**整组**分段，并折叠该组为一个源片窗口。
+
+    必须在自动补长和镜头吸附之后、真剪之前调用。返回值同时给出新的 narr_map，
+    供剪后聚合继续使用；未被选中的句子和分段顺序保持不变。
+    """
+    if not locks:
+        return list(segs), list(narr_map) if narr_map else narr_map, []
+    grouped = bool(narr_map) and len(narr_map) == len(segs)
+    new_segs, new_map, applied = [], [], []
+    for beat in range(narr_count):
+        if grouped:
+            positions = [k for k, value in enumerate(narr_map) if int(value) == beat]
+        else:
+            positions = [beat] if beat < len(segs) else []
+        if not positions:
+            continue
+        if beat in locks:
+            vs, ve = locks[beat]
+            new_segs.append((float(vs), float(ve)))
+            applied.append(beat)
+        else:
+            new_segs.extend(tuple(segs[k]) for k in positions)
+        new_map.extend([beat] * (1 if beat in locks else len(positions)))
+    # 插入段等无法被 narr_map 表达的尾部不应被静默删掉。
+    if not grouped and len(segs) > narr_count:
+        for k in range(narr_count, len(segs)):
+            new_segs.append(tuple(segs[k]))
+            new_map.append(k)
+    return new_segs, (new_map if grouped else narr_map), applied
+
+
 def compose_movie_from_tts(run_dir, progress=None, music_path=None, adjusted_items=None, skip=None, user_params=None):
     """Phase 2：加载已保存的配音状态，裁剪视频+合成。用户确认配音后调用。
     adjusted_items: 用户调整后的片段列表 [{index, text, audio}]，None则用原始状态
@@ -5282,6 +5350,7 @@ def compose_movie_from_tts(run_dir, progress=None, music_path=None, adjusted_ite
         user_orig_volumes = {}  # 每段原视频音量（0-100）
         user_narr_volumes = {}  # 每段解说音量（0-200 百分比，None=默认 100%）
         user_fades = {}         # 每段配音淡入/淡出秒数（0~5，混音端 afade）
+        manual_old_spans = {}   # 原句号 -> 人工锁定窗口；自动 fit/snap 后统一应用
         for item in adjusted_items:
             old_i = item.get('index', 0)
             if old_i in skip_set:
@@ -5289,7 +5358,10 @@ def compose_movie_from_tts(run_dir, progress=None, music_path=None, adjusted_ite
             vs = item.get('video_start')
             ve = item.get('video_end')
             if vs is not None and ve is not None and ve > vs:
-                user_video_spans[old_i] = (float(vs), float(ve))
+                if item.get('manual_lock'):
+                    manual_old_spans[old_i] = (float(vs), float(ve))
+                else:
+                    user_video_spans[old_i] = (float(vs), float(ve))
             ao = item.get('audio_offset')
             if ao is not None and abs(float(ao)) > 0.01:
                 user_audio_offsets[old_i] = float(ao)
@@ -5576,6 +5648,33 @@ def compose_movie_from_tts(run_dir, progress=None, music_path=None, adjusted_ite
                                  _snap.get('starved', 0)))
         except Exception as _ce:
             _log.info('[DIAG] 切点吸附跳过（不阻断）: %s' % str(_ce)[:100])
+    # 人工窗口优先级最高：fit/snap 都只处理自动计划，真剪前恢复人工选择。
+    # 多子片段的一句必须整组折叠，否则旧逻辑只改组内第一段，剩余错误镜头仍会入片。
+    manual_lock_positions = {}
+    manual_lock_ids = {}
+    if adjusted_items and manual_old_spans:
+        _pos = 0
+        for _item in adjusted_items:
+            _old_i = _item.get('index', 0)
+            if _old_i in skip_set:
+                continue
+            if _old_i in manual_old_spans:
+                manual_lock_positions[_pos] = manual_old_spans[_old_i]
+                manual_lock_ids[_pos] = str(_item.get('manual_candidate_id') or '')
+            _pos += 1
+        for _pos, (_vs, _ve) in manual_lock_positions.items():
+            if _vs < 0 or _ve <= _vs or (cut_info['src_dur'] > 0 and _ve > cut_info['src_dur'] + 0.05):
+                raise RuntimeError('第 %d 句的人工画面窗口超出源片，请重新选择' % (_pos + 1))
+            _voice_need = float(_vdur.get(_pos, 0.0) or 0.0)
+            if _voice_need and _ve - _vs + 0.01 < _voice_need + _tail:
+                raise RuntimeError('第 %d 句的人工窗口短于当前配音，请重新选画面' % (_pos + 1))
+        # B-roll/原声插入后 segs 已与 adjusted_items 一一对应，不再使用旧 narr_map。
+        _has_inserts = any(it.get('isBroll') or it.get('quote') for it in adjusted_items)
+        segs, narr_map, _manual_applied = _apply_manual_locks(
+            segs, None if _has_inserts else narr_map, manual_lock_positions, len(narr))
+        orig_narr_map = list(narr_map) if narr_map and len(narr_map) == len(segs) else None
+        orig_segs_count = len(segs)
+        _log.info('[DIAG] 人工锁定已恢复：%d 句；自动补长/吸附不得再改动这些窗口' % len(_manual_applied))
     _pre_cut_segs = None
     if params.get('autoCut', True):
         up('按分镜剪辑画面', 60)
@@ -5697,19 +5796,34 @@ def compose_movie_from_tts(run_dir, progress=None, music_path=None, adjusted_ite
     try:
         if final and len(segs) == len(narr):
             _tts_by_idx = {i: c for i, c in tts_results}
+            _plan_items = ([it for it in adjusted_items
+                            if it.get('index', 0) not in skip_set]
+                           if adjusted_items else [])
             _rows = []
             for _i in range(len(narr)):
                 _s0, _s1 = ((_src_segs[_i][0], _src_segs[_i][1])
                             if _src_segs and _i < len(_src_segs)
                             else (segs[_i][0], segs[_i][1]))
+                _src_item = _plan_items[_i] if _i < len(_plan_items) else {}
                 _rows.append({
                     'index': _i,
+                    # 删除中间句后，成片序号会重排；恢复原句/音频必须用这个稳定编号。
+                    'source_index': _src_item.get('index', _i),
                     'out_start': round(float(segs[_i][0]), 3),
                     'out_end': round(float(segs[_i][1]), 3),
                     'src_start': round(float(_s0), 3), 'src_end': round(float(_s1), 3),
                     'text': narr[_i],
                     'audio': _tts_by_idx.get(_i, ''),
                     'duration': round(float(_plan_dur.get(_i, 0.0)), 2),
+                    'audio_offset': float(_src_item.get('audio_offset', 0.0) or 0.0),
+                    'orig_volume': _src_item.get('orig_volume', 0),
+                    'narr_volume': _src_item.get('narr_volume'),
+                    'fade_in': float(_src_item.get('fade_in', 0.0) or 0.0),
+                    'fade_out': float(_src_item.get('fade_out', 0.0) or 0.0),
+                    'isBroll': bool(_src_item.get('isBroll')),
+                    'quote': bool(_src_item.get('quote')),
+                    'manual_lock': _i in manual_lock_positions,
+                    'manual_candidate_id': manual_lock_ids.get(_i, ''),
                 })
             _atomic_json_dump(os.path.join(run_dir, 'composed_plan.json'), {
                 'version': 1,

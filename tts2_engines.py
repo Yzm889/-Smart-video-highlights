@@ -511,12 +511,26 @@ class _Serve:
         """ask 的单次尝试。返回 (ok, err, code)——code 是失败分类（v1.4.77）：
 
         timeout=合成超时 / crash=进程退出或管道断 / vram=启动显存不足 /
-        asset=worker 资产缺失（venv/权重没装好）/ engine=引擎返回失败 / ''=成功。
+        asset=worker 资产缺失（venv/权重没装好）/ start=worker 起不来但不是资产问题
+        （权限/IO/日志文件被占）/ engine=引擎返回失败 / ''=成功。
+
+        【v1.6.1 修 code 语义】旧实现「起不来且不含『显存』→ 一律 asset」，把
+        权限拒绝、日志文件被占用这类环境问题也算成 asset（资产缺失）。2026-12-03
+        实测就踩过：IndexTTS2 报 `[Errno 13] Permission denied: ...indextts2.log`，
+        分类却是 asset，排障顺着「venv/权重没装好」去找，方向完全错。
+        现在按错误文本细分，权限/占用/IO 归 start。
         """
         if self.proc is None or self.proc.poll() is not None:
             if not self._start():
-                # 起不来：显存不足归 vram；其余多半是 venv/权重缺失，重启救不了
-                code = 'vram' if '显存' in (self.error or '') else 'asset'
+                _err = self.error or ''
+                if '显存' in _err:
+                    code = 'vram'
+                elif any(k in _err for k in ('Permission', '权限', '拒绝访问',
+                                             'Errno 13', 'Errno 2', '被占用',
+                                             'in use', 'sharing violation')):
+                    code = 'start'
+                else:
+                    code = 'asset'
                 return False, self.error or 'worker 不可用', code
         p = self.proc
         try:
