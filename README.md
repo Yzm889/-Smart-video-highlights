@@ -1,10 +1,10 @@
 # 一帧成片 · FrameCut
 
-[English](README.en.md) · 当前版本 **v1.4.89**
+[English](README.en.md) · 当前版本 **v1.6.2**
 
-本地运行的 AI 影视解说 / 直播切片 / 短视频剪辑工具。给它一部片子和一段剧情（或你自己写的稿子），它会**写解说词、逐句配音、按内容挑画面、配音念完再切镜头**，最后出成片；给它一场直播录像，它会**自动找出高光时刻、在精剪时间轴上自由调整、切成横竖屏短视频**，可直接发平台。
+本地运行的 AI 影视解说 / 直播切片 / 短视频剪辑工具。给它一部片子和一段剧情（或你自己写的稿子），它会**写解说词、逐句配音、按内容挑画面、配音念完再切镜头**，最后出成片；每句解说给若干不同画面候选（默认 6 个、最多 12 个），不合适可人工挑选、自由选段调入出点；给它一场直播录像，它会**自动找出高光时刻、在精剪时间轴上自由调整、切成横竖屏短视频**，可直接发平台。
 
-全程本地推理：不花 API 费用、素材不上传、断网可用。也内置强卡点、素材库、B 站下载、自动封面等短视频工具。
+全程本地推理：不花 API 费用、素材不上传、断网可用；已安装的 Ollama 会在任务前自动唤起（不会自动安装或拉取模型）。也内置强卡点、素材库、B 站下载、自动封面等短视频工具。
 
 <p align="center">
   <img src="demo.gif" alt="一帧成片演示" width="420">
@@ -49,6 +49,7 @@
 | **两步走确认** | 先生成全部配音供试听，确认后再合成视频；不满意可单段重配，不用整片重跑 |
 | **预览即成片** | 配音完成后自动合成预览，预览区直接看成片，不是源片 |
 | **导出前确认** | 合成前弹确认框：段数、成片时长、最长最短段、音量范围、告警清单一目了然 |
+| **逐句画面候选** | 每句解说默认给 6 个不同源片窗口（最多扩到 12 个），人工选定后持久化；都不合适可自由圈选一段源片、微调入出点，只替换当前句 |
 | **手动调整时间轴** | PR 式编辑器：拖拽片段、改入点出点、删除、插入 B-roll、调原声/解说音量、撤销重做 |
 
 ### 字幕导入（解说与切片通用）
@@ -62,9 +63,11 @@
 
 | 引擎 | 说明 |
 |---|---|
-| **IndexTTS2**（默认） | 零样本克隆。用一条固定参考音，整片同一把嗓子；支持 8 维情感控制 |
-| **Qwen3-TTS · VoiceDesign** | 用文字描述造音色。默认只用来「铸」一条参考音，也作为克隆失败时的兜底 |
-| 旧引擎（可选） | edge-tts / sherpa-onnx / 系统 SAPI / CosyVoice / ChatTTS，仍可在设置里显式选用 |
+| **IndexTTS2**（默认） | 零样本克隆。用仓库自带参考音，整片同一把嗓子；支持 8 维情感控制 |
+| **CosyVoice3**（可选） | 克隆音色，需自备环境与模型，在设置里显式选用 |
+| 旧引擎（可选） | edge-tts / ChatTTS / sherpa-onnx / 系统 SAPI，仍可在设置里显式选用 |
+
+> Qwen3-TTS 已退出逐句配音链（旧版曾用于按文字描述造参考音，现已摘除）；保存了旧 `qwen3tts` 配置的机器会按自动链处理，不再逐句用 Qwen3 合成。
 
 语速统一由 `rate` 控制（默认 1.12×，ffmpeg atempo 保音高），试听与成片同参。
 
@@ -128,7 +131,7 @@
 
 ## 源码运行
 
-**环境要求**：Python 3.9+（CI 覆盖 3.9 / 3.11，打包用 3.11）；ffmpeg 由 `imageio-ffmpeg` 自带，无需单独安装。
+**环境要求**：Python 3.9+（CI 矩阵 3.9 / 3.11；桌面打包用 3.13）；ffmpeg 由 `imageio-ffmpeg` 自带，无需单独安装。
 
 ```bash
 git clone https://github.com/Yzm889/-Smart-video-highlights.git
@@ -221,7 +224,7 @@ python webui_server.py        # 然后打开 http://127.0.0.1:8765/
 |---|---|---|---|
 | 写稿 | `qwen3:8b` | ~5.0G | 14B 会和看图/配音抢显存，12GB 不建议 |
 | 看图 | `minicpm-v4.5` | ~6.1G | 也可用 `qwen3-vl:8b`（~5.8G） |
-| 台词 | faster-whisper | ~0.2G | 有官方字幕时完全跳过 |
+| 台词 | faster-whisper | 按档位下载（small 约 140MB，large-v3 约 3GB） | 有官方字幕时完全跳过 |
 | 配音 | IndexTTS2 | ~6.6G | 与写稿模型串行换入换出 |
 
 三个模型不会同时驻留：管线按阶段释放显存（例如画面理解完成后立刻卸载 VLM，把卡让给写稿模型；后台预热遇到正式任务自动让位）。
@@ -260,6 +263,8 @@ workflows.py         # 任务工作流与队列（dispatch_*）
 movie_narrator.py    # 解说主线：写稿 / 对齐 / 引用让位 / 配音 / 合成
 narration_align.py   # 语义对齐算法：DP 单调对齐 / 规范化 / 字数分配 / 引用让位
 vlm_index.py         # 画面索引：台词吸附抽样 + 批量 VLM 场景理解 + 断点续跑
+event_pipeline.py    # 镜头卡与场景动作链（跨场景去串场）
+manual_candidates.py # 逐句画面候选 / 人工选择持久化 / 合成前校验
 tts_orchestration.py # 配音编排：并发 / 熔断 / 诊断日志
 video_render.py      # 渲染：切片 / 微变速 / 混音 / 字幕烧录 / 单遍编码
 live_clip.py         # 直播切片：四路信号找高光 / 精剪时间轴 / 竖屏与封面
@@ -270,8 +275,7 @@ render_pipeline.py   # 一键合成管线
 analyze_pipeline.py  # 预分析（ASR / 抽帧 / 预热）
 
 tts_engines.py       # 配音调度（引擎排序 / 兜底 / 语速）
-tts2_engines.py      # IndexTTS2 + Qwen3-TTS 常驻 worker 适配
-tts_orchestration.py # 逐段配音编排（并发池 / 显存保活）
+tts2_engines.py      # IndexTTS2 常驻 worker 适配（含旧 Qwen3 兼容桩）
 *_worker.py          # 各 TTS 引擎的常驻子进程
 ai_providers.py      # 模型接入（本地 Ollama / 云端 / hf-mirror）
 ffmpeg_utils.py      # ffmpeg 封装（超时 / 取消 / 探针）
@@ -311,6 +315,8 @@ python -m PyInstaller FrameCut.spec --noconfirm
 |---|---|
 | `POST /api/movie_tts` | 第一步：写稿 + 全部配音（body: `video`, `plot` 或 `script`, `subtitle_file?`, `params`） |
 | `POST /api/movie_compose` | 第二步：按确认的配音合成（body: `run_dir`, `params`） |
+| `POST /api/manual_selection` | 逐句人工选画面：保存/撤销某句候选或自由选段（body: `run_dir`, `index`, `action`, `candidate?`） |
+| `GET /api/manual_review_summary` | 人工复核进度（候选不足/命中偏弱/前两名接近的待复核排序） |
 | `POST /api/narrate_movie` | 一步直出解说（含合成） |
 | `POST /api/plan` / `POST /api/confirm` | 先出方案 → 按调整合成 |
 | `POST /api/upload/init` → `chunk` → `done` | 大视频分片上传（>64MB 自动分片） |

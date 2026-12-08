@@ -1,10 +1,10 @@
 # FrameCut · 一帧成片
 
-[中文文档](README.md) · v1.4.89
+[中文文档](README.md) · v1.6.2
 
-A local-first AI movie-commentary, live-clip and short-video editor for Windows. Give it a film and a plot summary (or your own script), and it writes the narration, voices every line, picks shots by content, cuts only after each line finishes, and renders the final video.
+A local-first AI movie-commentary, live-clip and short-video editor for Windows. Give it a film and a plot summary (or your own script), and it writes the narration, voices every line, picks shots by content, cuts only after each line finishes, and renders the final video. Each sentence gets several candidate shots (6 by default, up to 12); you can pick one manually or freely trim a source segment with custom in/out points. Give it a stream recording, and it finds highlights, lets you adjust them on the timeline, and exports vertical or horizontal short clips.
 
-All AI runs locally: no API bills, no uploads, works offline.
+All AI runs locally: no API bills, no uploads, works offline. An installed Ollama service is auto-woken before a task (it is never auto-installed or pre-pulled). Also bundled: beat-synced cutting, material library, Bilibili search/download, auto cover generation.
 
 > This is a condensed English overview. The [Chinese README](README.md) is the authoritative, always up-to-date document.
 
@@ -26,9 +26,11 @@ All AI runs locally: no API bills, no uploads, works offline.
 
 | Engine | Notes |
 |---|---|
-| **IndexTTS2** (default) | Zero-shot cloning from one fixed reference clip — one voice for the whole film; 8-D emotion control |
-| **Qwen3-TTS · VoiceDesign** | Designs a voice from text; used to mint the reference clip, and as a fallback |
-| Legacy (optional) | edge-tts / sherpa-onnx / SAPI / CosyVoice / ChatTTS |
+| **IndexTTS2** (default) | Zero-shot cloning from the bundled reference clip — one voice for the whole film; 8-D emotion control |
+| **CosyVoice3** (optional) | Voice cloning; bring your own environment and model, select it explicitly in settings |
+| Legacy (optional) | edge-tts / ChatTTS / sherpa-onnx / SAPI, selectable explicitly in settings |
+
+> Qwen3-TTS has been removed from the per-sentence voice chain (it used to mint a reference voice from text). An old `qwen3tts` config value now behaves as the auto chain.
 
 Speech rate is controlled by `tts_local.rate` (default 1.12×, pitch-preserving via ffmpeg `atempo`).
 
@@ -50,7 +52,7 @@ Unzip and run `FrameCut.exe`. No Python required. The toolbar has three entries 
 
 ## Run from source
 
-Requires Python 3.9+ (CI covers 3.9 / 3.11; packaging uses 3.11). ffmpeg ships with `imageio-ffmpeg`.
+Requires Python 3.9+ (CI matrix 3.9 / 3.11; desktop packaging uses 3.13). ffmpeg ships with `imageio-ffmpeg`.
 
 ```bash
 git clone https://github.com/Yzm889/-Smart-video-highlights.git
@@ -85,7 +87,7 @@ Settings live in `ai_config.json` (git-ignored). See `ai_config.example.json`.
 
 ## Models on a 12 GB GPU
 
-`qwen3:8b` (~5.0 GB) for writing, `minicpm-v4.5` (~6.1 GB) or `qwen3-vl:8b` (~5.8 GB) for vision, `faster-whisper` (~0.2 GB) for dialogue, IndexTTS2 (~6.6 GB) for voice. Models are swapped serially — never resident at the same time.
+`qwen3:8b` (~5.0 GB) for writing, `minicpm-v4.5` (~6.1 GB) or `qwen3-vl:8b` (~5.8 GB) for vision, `faster-whisper` (small ~140 MB / large-v3 ~3 GB) for dialogue, IndexTTS2 (~6.6 GB) for voice. Models are swapped serially — never resident at the same time.
 
 ---
 
@@ -93,7 +95,7 @@ Settings live in `ai_config.json` (git-ignored). See `ai_config.example.json`.
 
 ```bash
 pip install -r requirements-dev.txt
-py -m pytest tests -q        # 1090 passed / 12 skipped
+py -m pytest tests -q        # full regression (CI: 3.9 + 3.11)
 
 py -m PyInstaller FrameCut.spec --noconfirm   # desktop build → dist/FrameCut/
 ```
