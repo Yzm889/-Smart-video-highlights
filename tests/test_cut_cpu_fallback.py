@@ -22,7 +22,10 @@ def test_piece_failure_tries_cpu_before_raising():
 
 def test_nvenc_marked_unusable_after_failure():
     src = open(os.path.join(ROOT, 'video_render.py'), encoding='utf-8').read()
-    assert "_ENC_CACHE['probe'] = False" in src, '失败后必须把 nvenc 标记为不可用，避免后续片段重复失败'
+    # 失败后必须把 nvenc 标记为不可用，避免后续片段重复失败；
+    # 走宿主公共方法，不直接访问私有 _ENC_CACHE 封装。
+    assert 'mark_nvenc_unavailable()' in src, '失败后必须调用 mark_nvenc_unavailable()'
+    assert '_ENC_CACHE' not in src, 'video_render 不得直接访问宿主私有 _ENC_CACHE'
 
 
 def test_enc_span_recorded_for_exact_replacement():

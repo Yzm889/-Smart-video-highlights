@@ -3974,6 +3974,15 @@ def reset_encoder_probe():
     _ENC_CACHE['probe'] = None
 
 
+def mark_nvenc_unavailable():
+    """标记 nvenc 在本进程不可用（片段编码兜底失败后调用）。
+
+    置 False 后 `_nvenc_usable()` 不会重新探测，后续片段直接落 libx264，
+    避免在同一个失败的 GPU 编码上反复重试。
+    """
+    _ENC_CACHE['probe'] = False
+
+
 # 质量档位（P2-4）：速度优先 / 均衡(默认) / 画质优先
 # 档位同时接管 preset / cq(crf) / 码率上限；语义与 video_encode_args 的 quality 对齐：
 #   cq/crf 越小越清晰；nvenc preset 数字越大越清晰，x264 preset 越慢越清晰。

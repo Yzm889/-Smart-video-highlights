@@ -656,8 +656,7 @@ def _cut_video_by_spans(video_path, spans, run_dir, progress=None, voice_durs=No
                 _log.warning('[DIAG] 片段 %d 剪切失败，CPU 编码兜底重试：%s'
                              % (i, e.decode('utf-8', 'ignore')[-160]))
                 try:
-                    _w.reset_encoder_probe()
-                    _w._ENC_CACHE['probe'] = False
+                    _w.mark_nvenc_unavailable()
                 except Exception:
                     pass
                 _cpu = _w.video_encode_args_interim()

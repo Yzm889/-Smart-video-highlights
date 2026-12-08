@@ -38,6 +38,13 @@
 
 ## 四、更新清单（新记录在最上）
 
+- **自主审计 + 契约门禁/封装/警告分层修复（2026-12-09，未提交）** 基线：本地全量 1572 passed / 14 skipped / 0 failed，CI 双 job 绿。本轮按证据分级后修了四类低风险项：
+  ① **桌面版 API 路径纳入契约门禁**（P1-2）：`tests/test_api_contract.py` 原只读网页版 `app.js`，现同时对账桌面版 `desktop.js`（50 条路径）；新增阴性校验，前端写不存在的 `/api/...` 必须红灯。
+  ② **编码器兜底封装收口**（P2-4）：`webui_server.py` 新增公共 `mark_nvenc_unavailable()`，`video_render.py` 不再直接访问私有 `_ENC_CACHE`；兜底行为不变（CPU 重试成功 / 仍失败抛错），测试同步改为断言公共调用且不得碰私有缓存。
+  ③ **VLM 降级警告两档分层**（P1-3）：`_warn_vlm_down` 增 `level`（severe 主索引不可用 / mild 融合评分退化）；`_vlm_event_windows` 探活失败/异常推 mild 警告，不再静默返回空；`_vlm_sample_captions` 全仓未被调用，未改。新增 `tests/test_vlm_warning_tier.py` 5 项。
+  ④ **清除项目自身 Pillow 弃用告警**（P2-5 部分）：`vlm_index.py` 帧相似度用 `tobytes()` 替代已弃用的 `Image.getdata()`（Pillow 14 移除），相关 910 条 deprecation 噪声回落。
+  **验证：** 相关子集 41 passed；全量回归 **1577 passed / 14 skipped / 0 failed（394.9s）**；py_compile、flake8 F 通过。**边界：** P1-1（中文素材踩英文专用 Whisper）代码侧已有 `note_asr_model_mismatch` 弹窗覆盖，剩余仅为本地 gitignored 配置建议（`distil-large-v3`→`base/small`），未改本地配置；深水区对齐质量（判官校准/分句标点/跨幕大跳/一句一镜）只记录方向，未改定稿。Qwen3-TTS 兼容残留按既有测试钉住保留，未动。
+
 - **本轮：CI 去重修复 + README 对齐 v1.6.2（2026-12-09，未提交）** 根因：v1.6.1 新增 `tests/test_cosy_source_patch.py` 时 3 个测试函数被复制成两份（F811 redefinition），CI 在 `flake8 --select=F .` 步骤连续 5 次红、pytest 被跳过。本地按 `git ls-files '*.py'` 喂给 flake8 复现后，删除每对的第二份副本（`test_start_failure_code_is_not_asset` / `test_vlm_down_pushes_ui_warning` / `test_script_prompt_requires_sentence_punct`），保留第一份；flake8 F 清零、该模块 12 passed。同步订正 README：版本号 v1.4.89→v1.6.2、打包 Python 3.11→3.13（CI 矩阵仍 3.9/3.11）、配音表移除已退出逐句链的 Qwen3-TTS（CosyVoice3 列为可选）、台词模型体积备注、目录结构补 `event_pipeline.py`/`manual_candidates.py` 并去掉重复的 `tts_orchestration.py`、接口表补 `/api/manual_selection` 与 `/api/manual_review_summary`；英文版 README.en.md 同步。**边界：** 本地全量仍有 1 个失败用例 `test_vector_semantic.py::test_ollama_embed_real_if_ollama_up`（连本机 Ollama 冷调用返回 None，Linux CI 无 Ollama 会 skip，非本轮回归）；v1.6.2 的 CPU 兜底只补了 1 个单元测试，尚未用真实影片完整跑通。
 
 - **v1.6.2 修剪辑静默回退原片（2026-12-07，commit 334d31b7 + e56c92aa）** 实测：nvenc 探测通过，但片段 0 实际编码失败（vendor_id 全 0），旧实现直接 raise，外层 except 静默回退原片——成片变成未剪辑的 20 分钟原片，等于精剪完全没做（最坏结果）。修法：先强制 libx264 重试该片段，并把 nvenc 在本进程标记为不可用，后续片段不再重复失败；`app_version.APP_VERSION` 对齐 1.6.2。**遗留：** CPU 兜底仅 1 个单元测试；12-07 05:47 那次运行死在 `cuts/cut000.mp4`（0 字节），修复后未用真实影片端到端跑通。

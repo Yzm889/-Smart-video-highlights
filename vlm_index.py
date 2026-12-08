@@ -280,14 +280,19 @@ def _detect_opening(scene_descs, asr, vdur, opening_window=90.0):
         return 0.0   # 检测失败默认不跳过
 
 
-def _warn_vlm_down(progress, reason):
-    """把「VLM 不可用 → 画面索引为空」推到 UI 警告 dock。
+def _warn_vlm_down(progress, reason, level='severe'):
+    """把「VLM 不可用」推到 UI 警告 dock。
 
     【v1.6.1】旧实现只打日志：用户看到成片出了，但画面是「纯位置均匀兜底」——
     声画系统性错位却完全不知道。2026-12-03 实测踩过：ollama 没启动，VLM 和
     文本模型全 502，画面索引为空，用户只会觉得「解说和画面对不上」。
     现在写进 progress['warnings']（前端 uiWarnings 会展开显示），并识别最常见的
     「ollama 没开」给出可操作提示。
+
+    level:
+      · 'severe' 主画面索引不可用 → 位置均匀兜底，声画系统性错位（默认）；
+      · 'mild'   仅融合评分 enrichment（动作链/画面匹配）退化 → 纯台词匹配，
+        主索引已在，影响小于 severe。
     """
     if progress is None:
         return
@@ -299,12 +304,17 @@ def _warn_vlm_down(progress, reason):
                     '再点「环境检查」确认，再重新生成。')
         else:
             hint = '请到设置页确认视觉模型已启用且已下载。'
+        if level == 'mild':
+            msg = ('⚠ 画面融合评分退化：视觉模型不可用（%s），动作链/画面匹配退化为纯台词匹配，'
+                   '声画可能不够贴切。%s' % (r[:120], hint))
+        else:
+            msg = ('⚠ 画面索引为空：视觉模型不可用（%s）。解说配画面已退化为位置均匀兜底，'
+                   '声画可能系统性错位。%s' % (r[:120], hint))
         ws = progress.get('warnings')
         if not isinstance(ws, list):
             ws = []
             progress['warnings'] = ws
-        ws.append('⚠ 画面索引为空：视觉模型不可用（%s）。解说配画面已退化为位置均匀兜底，'
-                  '声画可能系统性错位。%s' % (r[:120], hint))
+        ws.append(msg)
     except Exception:
         pass
 
@@ -537,7 +547,7 @@ def _vlm_sample_timeline(video_path, vdur, asr, run_dir, progress=None, interval
             sz = (64, 64)
             im1 = Image.open(fp1).resize(sz).convert('L')
             im2 = Image.open(fp2).resize(sz).convert('L')
-            p1, p2 = im1.getdata(), im2.getdata()
+            p1, p2 = im1.tobytes(), im2.tobytes()
             diff = sum(abs(a - b) for a, b in zip(p1, p2)) / (sz[0] * sz[1])
             return max(0.0, 1.0 - diff / 255.0)
         except Exception:
@@ -816,9 +826,13 @@ def _vlm_event_windows(video_path, scenes, asr=None, run_dir=None, progress=None
     try:
         if not _w.vlm_enabled():
             return {}
-        if not _w.vlm_ping()[0]:
+        _ping = _w.vlm_ping()
+        if not _ping[0]:
+            _msg = _ping[1] if len(_ping) > 1 else '探活未通过'
+            _warn_vlm_down(progress, _msg, level='mild')
             return {}
-    except Exception:
+    except Exception as _e:
+        _warn_vlm_down(progress, str(_e), level='mild')
         return {}
 
     try:

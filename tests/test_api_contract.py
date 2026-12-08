@@ -23,6 +23,7 @@ import movie_narrator as MN
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HTML = os.path.join(ROOT, 'static', 'index.html')
 JS = os.path.join(ROOT, 'static', 'app.js')
+DESKTOP_JS = os.path.join(ROOT, 'static', 'desktop', 'desktop.js')
 
 
 @pytest.fixture(scope='module')
@@ -31,7 +32,9 @@ def front():
         html = f.read()
     with open(JS, encoding='utf-8') as f:
         js = f.read()
-    return html, js
+    with open(DESKTOP_JS, encoding='utf-8') as f:
+        djs = f.read()
+    return html, js, djs
 
 
 def _select_options(html, select_id):
@@ -48,7 +51,7 @@ def _select_options(html, select_id):
 def test_genre_options_match_backend_templates(front):
     """题材类型：前端 option value 必须与后端 GENRE_TEMPLATES 的 key 对得上
     （漏一个/拼错一个 → 那个题材就静默走不到对应模板）。"""
-    html, _ = front
+    html, _, _ = front
     opts = set(_select_options(html, 'narGenre') or [])
     assert opts, '页面应存在 narGenre 下拉'
     assert 'auto' in opts, 'narGenre 应保留 auto（自动判型）选项'
@@ -61,7 +64,7 @@ def test_genre_options_match_backend_templates(front):
 
 def test_narr_style_options_match_backend(front):
     """解说风格：前端 option value ↔ 后端 NARR_STYLES。"""
-    html, _ = front
+    html, _, _ = front
     opts = set(_select_options(html, 'narrStyle') or [])
     backend = set(MN.NARR_STYLES.keys())
     assert not (backend - opts), '后端支持但前端缺失：%s' % sorted(backend - opts)
@@ -70,7 +73,7 @@ def test_narr_style_options_match_backend(front):
 
 def test_detail_level_options_match_backend(front):
     """详略程度：前端 option value ↔ 后端 DETAIL_LEVELS。"""
-    html, _ = front
+    html, _, _ = front
     opts = set(_select_options(html, 'detailLevel') or [])
     backend = set(MN.DETAIL_LEVELS.keys())
     assert opts, '页面应存在 detailLevel 下拉'
@@ -80,7 +83,7 @@ def test_detail_level_options_match_backend(front):
 
 def test_sherpa_models_come_from_backend(front):
     """离线模型清单必须由后端下发（前端硬编码一份必然对不上）。"""
-    html, js = front
+    html, js, _ = front
     # 前端下拉由 /api/tts/voices 的 sherpa_models 渲染 → 不得硬编码具体模型 key
     hard = [k for k in S.SHERPA_TTS_MODELS.keys() if ("value='%s'" % k) in html or ('"%s"' % k) in html]
     assert not hard, '前端硬编码了离线模型 key %s（应由后端下发）' % hard
@@ -116,11 +119,14 @@ def _frontend_api_paths(js):
 
 
 def test_frontend_api_paths_all_exist_in_backend(front):
-    """前端 fetch 的每个 API 路径，后端必须有对应路由（否则 404，功能静默失效）。"""
-    _html, js = front
+    """前端 fetch 的每个 API 路径，后端必须有对应路由（否则 404，功能静默失效）。
+
+    同时覆盖网页版 app.js 与产品主线桌面版 desktop.js。
+    """
+    _html, js, djs = front
     exact, prefixes = _all_routes()
     missing = []
-    for p in sorted(_frontend_api_paths(js)):
+    for p in sorted(_frontend_api_paths(js) | _frontend_api_paths(djs)):
         if p in exact:
             continue
         if any(p.startswith(pre) or pre.rstrip('/') == p.rstrip('/') for pre in prefixes):
@@ -135,9 +141,9 @@ def test_frontend_api_paths_all_exist_in_backend(front):
 
 def test_backend_api_paths_used_by_frontend_or_explicit(front):
     """反向：后端有、前端没用的端点——只提示不失败（可能是给外部/脚本用的）。"""
-    _html, js = front
+    _html, js, djs = front
     exact, _pre = _all_routes()
-    used = _frontend_api_paths(js)
+    used = _frontend_api_paths(js) | _frontend_api_paths(djs)
     unused = sorted(p for p in exact if p.startswith('/api/') and p not in used)
     if unused:
         print('[提示] 后端有但前端未调用的端点（确认是否为遗留）：%s' % unused)
